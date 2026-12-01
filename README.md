@@ -17,7 +17,7 @@
 
 **PIXELATE Studio (web):** [https://sebby1770.github.io/pixelate/](https://sebby1770.github.io/pixelate/)
 
-> Turn any image (or animated GIF) into authentic retro pixel art. PIXELATE goes beyond "quantize to a palette": it can emulate the **attribute clash** of real 8-bit hardware (ZX Spectrum, C64, MSX, NES), uses **palette-aware pattern dithering** (Knoll / blue noise / halftone), runs error diffusion **30–80× faster** than 2.x through cached lookup tables, and exports to PNG, GIF, **SVG, JSON and C headers**.
+> Turn any image (or animated GIF) into authentic retro pixel art. PIXELATE goes beyond "quantize to a palette": it can emulate the **attribute clash** of real 8-bit hardware (ZX Spectrum, C64, MSX, NES), the **tile palettes** of 16-bit consoles (Game Boy Color, Mega Drive, SNES) and the Amiga's **Hold-And-Modify** mode, uses **palette-aware pattern dithering** (Knoll / blue noise / halftone), runs error diffusion **30–80× faster** than 2.x through cached lookup tables, and exports to PNG, GIF, **SVG, JSON and C headers**.
 
 ---
 
@@ -37,6 +37,10 @@
 
 ![hardware compare](assets/compare_hardware.png)
 
+**Tile-palette consoles and Amiga HAM6** — `pixelate compare photo.jpg --palettes hw:gbc,hw:megadrive,hw:snes,hw:amiga-ham --cols 2`
+
+![16-bit compare](assets/compare_hardware_16bit.png)
+
 **Dithers** — error diffusion vs ordered vs the new pattern family:
 
 ![dither compare](assets/compare_dithers.png)
@@ -46,6 +50,7 @@
 ## What's new in 3.0
 
 - **Hardware modes** — `--hardware zx|c64|c64-multi|msx|nes` restricts every attribute cell to the colors the real machine allowed, searched exhaustively per cell (plus a shared background / four NES sub-palettes chosen globally), then dithers *inside* each cell. C64 multicolor uses true double-wide pixels.
+- **Tile palettes + HAM6** — `--hardware gbc|megadrive|snes` generates sub-palettes per image (tile clustering + Lab k-means, snapped to RGB555 / RGB333) and gives every 8×8 tile one of them; `--hardware amiga-ham` emulates Hold-And-Modify: 16 base colours, or keep the left pixel and change one RGB channel — up to 4096 colours with the signature fringing.
 - **Pattern dithering** — `pattern` (Thomas Knoll's algorithm over Bayer 8×8), `bluenoise` (void-and-cluster mask) and `halftone` (clustered dot). Palette-aware, so irregular retro palettes dither cleanly instead of banding.
 - **Fast engine** — error diffusion runs on a padded scalar buffer with a cached 64³ nearest-palette table (`pixelate.lut`). Floyd–Steinberg at 512 px: **3.9 s → 0.12 s**; CIEDE2000 diffusion at 256 px: **3.1 s → 33 ms**.
 - **Presets** — twelve one-flag looks (`--preset zx-loading-screen`, `mac-classic`, `arcade-crt`, `sprite`, …) plus your own JSON presets. Flags you type always win.
@@ -53,7 +58,7 @@
 - **New effects** — palette-locked `--outline`, `--grid`, `--chromatic`, `--color-bleed` (NTSC), `--curvature` (barrel CRT), `--cleanup` (orphan pixels).
 - **Scale2x / Scale3x** — `--upscaler scale2x|scale3x|scale4x` smooths staircases without inventing colors.
 - **14 new palettes** — Game Gear, Virtual Boy, Amstrad CPC, Teletext, DB32, CGA palette 0, 1-bit, SLSO8, Demichrome, Kirokaze, Ice Cream GB, Hollow, AYY4 (38 unique palettes total).
-- **PIXELATE Studio** — the web lab rebuilt: worker-powered engine shared with the Python algorithms, hardware modes, presets, split before/after view, zoom, webcam, clipboard, share links, SVG/JSON/palette export.
+- **PIXELATE Studio** — the web lab rebuilt: worker-powered engine shared with the Python algorithms, every hardware mode, presets, split before/after view, zoom, webcam with **GIF recording**, clipboard, share links, PNG/GIF/SVG/JSON/palette export, and **installable offline** (PWA).
 - **Tooling** — ruff + mypy clean, CI on Python 3.9–3.14, node tests for the web engine, generated `web/data.json` kept in sync with the package.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list.
@@ -102,8 +107,12 @@ pixelate convert photo.jpg --hardware nes --dither none --report
 | `c64-multi` | Commodore 64 multicolor | 4×8 (wide pixels) | 4 | shared background + 3 per cell |
 | `msx` | MSX / TMS9918 Graphics II | 8×1 | 2 | two colors per line segment |
 | `nes` | NES background | 16×16 | 4 | universal background + one of four 3-color sub-palettes |
+| `gbc` | Game Boy Color | 8×8 | 4 | one of 8 generated sub-palettes (RGB555) per tile |
+| `megadrive` | Sega Mega Drive / Genesis | 8×8 | 16 | shared backdrop + one of 4 generated 15-colour sub-palettes (RGB333, 512 colours) |
+| `snes` | Super Nintendo | 8×8 | 16 | shared backdrop + one of 8 generated 15-colour sub-palettes (RGB555) |
+| `amiga-ham` | Amiga HAM6 | per pixel | — | 16 base colours, or hold the left pixel and modify one channel (4096 colours) |
 
-`--hardware` overrides `--palette` and, unless you pass `--pixel-size`, uses the machine's native resolution. Any dither works — it just has to stay inside each cell's colors.
+`--hardware` overrides `--palette` and, unless you pass `--pixel-size`, uses the machine's native resolution. Fixed-palette machines (ZX, C64, MSX, NES) search every legal colour combination per cell; tile-palette consoles and HAM generate their colours per image, and `--report` shows the sub-palettes / hold-and-modify share. Any dither works — it just has to stay inside each cell's colors.
 
 ### Presets
 
@@ -209,7 +218,7 @@ pixelate convert IMAGE [OPTIONS]
   -u, --upscale         1–16          --upscaler   nearest | scale2x | scale3x | scale4x
       --scale           1–32 extra nearest scale
       --saturation / --contrast / --invert / --edges / --posterize N
-      --hardware        zx | c64 | c64-multi | msx | nes   (attribute clash)
+      --hardware        zx | c64 | c64-multi | msx | nes | gbc | megadrive | snes | amiga-ham
       --preset NAME     --presets-file FILE.json
       --outline N       --outline-color HEX     --cleanup N     --grid
       --crt  --phosphor  --scanlines  --chromatic N  --color-bleed F  --curvature F
@@ -255,7 +264,7 @@ Everything from 2.x (`pixelate_animation`, `extract_palette`, `compare_palettes`
 
 ## Web Studio
 
-[`web/`](web/) is a static app (no build step) published to GitHub Pages. Its engine (`web/engine.js`) is a port of the Python algorithms and runs in a Web Worker; palettes, kernels, presets and hardware specs come from `web/data.json`, generated by `python tools/build_web_data.py` so the two never drift (CI fails if it is stale). Open `web/index.html` directly or serve the folder.
+[`web/`](web/) is a static app (no build step) published to GitHub Pages. It installs as an offline app (manifest + service worker), records the webcam straight to an animated GIF (`V`, palette-locked, built-in encoder in `web/gif.js`), and exports PNG, GIF, SVG, JSON and palettes. Its engine (`web/engine.js`) is a port of the Python algorithms and runs in a Web Worker; palettes, kernels, presets and hardware specs come from `web/data.json`, generated by `python tools/build_web_data.py` so the two never drift (CI fails if it is stale). Open `web/index.html` directly or serve the folder.
 
 ## How it works
 

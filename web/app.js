@@ -43,6 +43,7 @@
     busy: $("#busy"),
     file: $("#file"),
     webcam: $("#webcam"),
+    record: $("#record"),
     share: $("#share"),
     help: $("#help"),
     helpDialog: $("#helpDialog"),
@@ -65,6 +66,7 @@
   let worker = null;
   let camStream = null;
   let camBusy = false;
+  let recording = null; // { frames: [{indices, palette, w, h, t}], start }
 
   // ------------------------------------------------------------ populate
   function populate() {
@@ -223,6 +225,10 @@
       else text += ` · ${c.mode}: ${c.cells} cells, ${c.distinctCellSets} cell sets`;
     }
     if (camStream) text = "● live · " + text;
+    if (recording && camStream) {
+      captureFrame(res);
+      text = `● REC ${recording.frames.length} · ` + text;
+    }
     els.status.textContent = text;
   }
   function drawBefore() {
@@ -243,8 +249,10 @@
     const counts = new Map();
     for (let i = 0; i < res.indices.length; i++) counts.set(res.indices[i], (counts.get(res.indices[i]) || 0) + 1);
     els.swatches.textContent = "";
-    res.palette.forEach((c, i) => {
-      if (!counts.get(i)) return;
+    const MAX_SWATCHES = 32;
+    const used = Array.from(counts.keys()).sort((a, b) => counts.get(b) - counts.get(a));
+    used.slice(0, MAX_SWATCHES).sort((a, b) => a - b).forEach((i) => {
+      const c = res.palette[i];
       const hex = E.rgbToHex(c);
       const b = document.createElement("button");
       b.type = "button";
@@ -256,6 +264,13 @@
       b.dataset.hex = hex;
       els.swatches.append(b);
     });
+    if (used.length > MAX_SWATCHES) {
+      const more = document.createElement("span");
+      more.className = "swatch-more";
+      more.textContent = `+${used.length - MAX_SWATCHES}`;
+      more.title = `${used.length} colours in use; showing the ${MAX_SWATCHES} most common`;
+      els.swatches.append(more);
+    }
   }
 
   // --------------------------------------------------------------- zoom
@@ -404,6 +419,7 @@
     await els.video.play().catch(() => {});
     els.webcam.setAttribute("aria-pressed", "true");
     els.webcam.textContent = "Stop webcam";
+    els.record.hidden = false;
     sourceName = "webcam";
     requestAnimationFrame(camLoop);
   }
@@ -412,6 +428,8 @@
     camStream = null;
     els.webcam.setAttribute("aria-pressed", "false");
     els.webcam.textContent = "Webcam";
+    if (recording) finishRecording();
+    els.record.hidden = true;
     if (source && worker) worker.postMessage({ type: "source", image: { width: source.width, height: source.height, data: source.data } });
   }
   function camLoop() {
@@ -457,8 +475,68 @@
       download(new Blob([E.toJSON(last.indices, last.logicalWidth, last.logicalHeight, pal)], { type: "application/json" }), base + ".json");
     } else if (kind === "gpl") {
       download(new Blob([E.toGPL(pal, base)], { type: "text/plain" }), base + ".gpl");
+    } else if (kind === "gif") {
+      const frame = gifFrame(last);
+      if (!frame) return toast("GIF needs 256 colours or fewer");
+      const bytes = PixelateGIF.encodeGIF({ width: frame.w, height: frame.h, palette: frame.palette, frames: [{ indices: frame.indices, delay: 100 }] });
+      download(new Blob([bytes], { type: "image/gif" }), base + ".gif");
     } else if (kind === "hex") {
       download(new Blob([E.toHEX(pal)], { type: "text/plain" }), base + ".hex");
+    }
+  }
+
+  // ------------------------------------------------------ GIF recording
+  const MAX_FRAMES = 90;
+  const MAX_MS = 8000;
+  function gifFrame(res) {
+    if (!res || res.palette.length > 256) return null;
+    const f = Math.max(1, Math.min(4, state.upscale | 0));
+    return {
+      indices: PixelateGIF.scaleIndices(res.indices, res.logicalWidth, res.logicalHeight, f),
+      palette: res.palette.map((c) => [c[0], c[1], c[2]]),
+      w: res.logicalWidth * f,
+      h: res.logicalHeight * f,
+    };
+  }
+  function captureFrame(res) {
+    const frame = gifFrame(res);
+    if (!frame) {
+      toast("Recording stopped: more than 256 colours");
+      return finishRecording();
+    }
+    const first = recording.frames[0];
+    if (first && (first.w !== frame.w || first.h !== frame.h)) return finishRecording();
+    frame.t = performance.now();
+    recording.frames.push(frame);
+    els.record.textContent = `■ Stop · ${recording.frames.length}`;
+    if (recording.frames.length >= MAX_FRAMES || frame.t - recording.start >= MAX_MS) finishRecording();
+  }
+  function toggleRecording() {
+    if (!camStream) return;
+    if (recording) return finishRecording();
+    recording = { frames: [], start: performance.now() };
+    els.record.setAttribute("aria-pressed", "true");
+    els.record.textContent = "■ Stop · 0";
+  }
+  function finishRecording() {
+    const rec = recording;
+    recording = null;
+    els.record.setAttribute("aria-pressed", "false");
+    els.record.textContent = "● Record GIF";
+    if (!rec || rec.frames.length < 2) return toast("Recording too short");
+    const frames = rec.frames;
+    const sameColors = frames.every((f) => JSON.stringify(f.palette) === JSON.stringify(frames[0].palette));
+    const gifFrames = frames.map((f, i) => ({
+      indices: f.indices,
+      palette: sameColors ? null : f.palette,
+      delay: i + 1 < frames.length ? frames[i + 1].t - f.t : (frames[i].t - frames[0].t) / Math.max(1, i),
+    }));
+    try {
+      const bytes = PixelateGIF.encodeGIF({ width: frames[0].w, height: frames[0].h, palette: frames[0].palette, frames: gifFrames, loop: 0 });
+      download(new Blob([bytes], { type: "image/gif" }), `webcam_pixel_${frames.length}f.gif`);
+      toast(`Saved ${frames.length}-frame GIF`);
+    } catch (err) {
+      toast("GIF export failed: " + err.message);
     }
   }
 
@@ -606,6 +684,7 @@
     });
     els.file.addEventListener("change", () => els.file.files[0] && loadFile(els.file.files[0]));
     els.webcam.addEventListener("click", toggleWebcam);
+    els.record.addEventListener("click", toggleRecording);
     els.share.addEventListener("click", () => {
       writeHash();
       copyText(location.href, "share link");
@@ -703,6 +782,7 @@
         zoom = "fit";
         applyZoom();
       } else if (k === "d" || k === "D") exportAs("png");
+      else if (k === "v" || k === "V") toggleRecording();
       else if (k === "r" || k === "R") {
         const names = Object.keys(DATA.presets).filter((n) => n !== activePreset);
         applyPreset(names[Math.floor(Math.random() * names.length)]);
@@ -718,6 +798,10 @@
   syncUI();
   wire();
   worker = startWorker();
+  const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || localHost)) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
   setSource(demoScene());
   els.status.textContent = "Demo scene loaded — open, drop or paste an image to convert it.";
 })();

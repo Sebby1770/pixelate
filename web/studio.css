@@ -27,6 +27,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0;
@@ -144,7 +145,8 @@ body.dropping .drop-hint { display: grid; }
   padding: var(--s2) var(--s4); border-top: 1px solid var(--line); color: var(--muted); min-height: 42px;
 }
 #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.swatches { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; max-width: 55%; }
+.swatches { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; align-items: center; max-width: 55%; max-height: 42px; overflow: hidden; }
+.swatch-more { color: var(--dim); font-size: 11px; padding-left: 4px; }
 .swatch {
   appearance: none; width: 18px; height: 18px; border: 1px solid rgba(255,255,255,0.18); border-radius: 3px; padding: 0; cursor: copy;
 }
