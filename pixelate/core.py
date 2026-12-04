@@ -31,6 +31,8 @@ PALETTE_INFO_KEY = "pixelate_palette"
 INDICES_INFO_KEY = "pixelate_indices"
 # Attribute-clash summary when a hardware mode ran
 HARDWARE_INFO_KEY = "pixelate_hardware"
+# Dither actually used (resolves dither="auto")
+DITHER_INFO_KEY = "pixelate_dither"
 
 
 def image_has_alpha(img: Image.Image) -> bool:
@@ -133,9 +135,9 @@ def _resize_keep_aspect(
         return img
     key = str(filter).lower().strip()
     resampling = _DOWNSCALE_FILTERS.get(key)
-    if resampling is None:
+    if resampling is None and key != "mode":
         raise ValueError(
-            f"Unknown downscale filter '{filter}'. Use 'box', 'lanczos', or 'nearest'."
+            f"Unknown downscale filter '{filter}'. Use 'box', 'lanczos', 'nearest', or 'mode'."
         )
     if w >= h:
         new_w = max_dim
@@ -143,6 +145,9 @@ def _resize_keep_aspect(
     else:
         new_h = max_dim
         new_w = max(1, round(w * (max_dim / h)))
+    if key == "mode":  # majority vote per block — keeps flat-colour art crisp
+        from pixelate.unscale import mode_resize
+        return mode_resize(img, (new_w, new_h))
     return img.resize((new_w, new_h), resampling)
 
 
@@ -698,7 +703,8 @@ def pixelate_image(
         default ``0``). Ignored unless *palette* is ``"auto"``.
     downscale : str
         Downscale filter: ``"box"`` (default, authentic area average),
-        ``"lanczos"``, or ``"nearest"``.
+        ``"lanczos"``, ``"nearest"``, or ``"mode"`` (majority colour per
+        block — best for flat-colour art and screenshots).
     distance : str, optional
         Alias for *colorspace*. If set, overrides *colorspace*.
     scale : int
@@ -811,6 +817,7 @@ def pixelate_image(
 
     # --- Palette --------------------------------------------------------
     hw_report = None
+    chosen_dither = str(dither)
     if hw_mode is not None:
         palette_colors = tuple(hw_mode.palette)
     elif palette_file is not None:
@@ -837,9 +844,15 @@ def pixelate_image(
         )
         idx = hw_result.indices
         hw_report = clash_report(hw_result)
+        chosen_dither = str((hw_result.extra or {}).get("dither", dither))
         if hw_result.palette is not None:  # tile-palette / HAM modes
             palette_colors = tuple(hw_result.palette)
             palette_arr = np.array(palette_colors, dtype=np.float64)
+    elif str(dither).lower().strip() == "auto":
+        from pixelate.quality import auto_dither
+        idx, chosen_dither, _scores = auto_dither(
+            arr, palette_arr, space=space, serpentine=serpentine, bayer_size=bayer_size,
+        )
     else:
         idx = dither_indices(
             arr, palette_arr, dither, space=space,
@@ -904,6 +917,7 @@ def pixelate_image(
 
     out.info[PALETTE_INFO_KEY] = palette_colors
     out.info[INDICES_INFO_KEY] = np.asarray(idx, dtype=np.int64)
+    out.info[DITHER_INFO_KEY] = chosen_dither
     if hw_report is not None:
         out.info[HARDWARE_INFO_KEY] = hw_report
     return out
