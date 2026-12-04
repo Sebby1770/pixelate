@@ -256,6 +256,25 @@
     }
     return out;
   }
+  // Majority colour per block (flat-colour art): Python mode_resize().
+  function modeResample(src, w, h, tw, th) {
+    var counts = new Map(), out = new Float64Array(tw * th * 3), best = new Map();
+    for (var y = 0; y < h; y++) {
+      var by = Math.floor(y * th / h);
+      for (var x = 0; x < w; x++) {
+        var bx = Math.floor(x * tw / w), o = (y * w + x) * 3, blk = by * tw + bx;
+        var col = (Math.round(src[o]) << 16) | (Math.round(src[o + 1]) << 8) | Math.round(src[o + 2]);
+        var key = blk * 16777216 + col, c = (counts.get(key) || 0) + 1;
+        counts.set(key, c);
+        var cur = best.get(blk);
+        if (!cur || c > cur[1] || (c === cur[1] && col < cur[0])) best.set(blk, [col, c]);
+      }
+    }
+    best.forEach(function (v, blk) {
+      out[blk * 3] = (v[0] >> 16) & 255; out[blk * 3 + 1] = (v[0] >> 8) & 255; out[blk * 3 + 2] = v[0] & 255;
+    });
+    return out;
+  }
   function targetSize(w, h, maxDim) {
     if (Math.max(w, h) <= maxDim) return [w, h];
     if (w >= h) return [maxDim, Math.max(1, pyRound(h * (maxDim / w)))];
@@ -356,8 +375,59 @@
     return out;
   }
 
+  // ------------------------------------------------- perceptual (eye) error
+  function eyeBlurLab(rgb, w, h) {
+    var k = [0.05448868, 0.24420134, 0.40261995, 0.24420134, 0.05448868], r = 2, n = w * h; // gaussian sigma 1
+    var lin = new Float64Array(n * 3), tmp = new Float64Array(n * 3), out = new Float64Array(n * 3), i, x, y, c, t;
+    for (i = 0; i < n * 3; i++) lin[i] = linear(rgb[i]);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) for (c = 0; c < 3; c++) {
+      var acc = 0;
+      for (t = -r; t <= r; t++) acc += k[t + r] * lin[(y * w + Math.min(w - 1, Math.max(0, x + t))) * 3 + c];
+      tmp[(y * w + x) * 3 + c] = acc;
+    }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) for (c = 0; c < 3; c++) {
+      var acc2 = 0;
+      for (t = -r; t <= r; t++) acc2 += k[t + r] * tmp[(Math.min(h - 1, Math.max(0, y + t)) * w + x) * 3 + c];
+      out[(y * w + x) * 3 + c] = acc2;
+    }
+    var labs = new Float64Array(n * 3);
+    for (i = 0; i < n; i++) {
+      var px = [0, 1, 2].map(function (cc) {
+        var v = Math.min(1, Math.max(0, out[i * 3 + cc]));
+        return 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+      });
+      var L = srgbToLab(px[0], px[1], px[2]);
+      labs[i * 3] = L[0]; labs[i * 3 + 1] = L[1]; labs[i * 3 + 2] = L[2];
+    }
+    return labs;
+  }
+  function perceivedError(refRgb, candRgb, w, h) {
+    var a = eyeBlurLab(refRgb, w, h), b = eyeBlurLab(candRgb, w, h), s = 0, n = w * h;
+    for (var i = 0; i < n; i++) {
+      var d0 = a[i * 3] - b[i * 3], d1 = a[i * 3 + 1] - b[i * 3 + 1], d2 = a[i * 3 + 2] - b[i * 3 + 2];
+      s += Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2);
+    }
+    return s / n;
+  }
+  function indicesToRgb(idx, pal) {
+    var out = new Float64Array(idx.length * 3);
+    for (var i = 0; i < idx.length; i++) { var c = pal[idx[i]]; out[i * 3] = c[0]; out[i * 3 + 1] = c[1]; out[i * 3 + 2] = c[2]; }
+    return out;
+  }
+  function autoDither(rgb, w, h, pal, opts) {
+    var best = null, scores = {};
+    data().auto.candidates.forEach(function (name) {
+      var idx = ditherIndices(rgb, w, h, pal, Object.assign({}, opts, { dither: name }));
+      var score = perceivedError(rgb, indicesToRgb(idx, pal), w, h);
+      scores[name] = score;
+      if (!best || score < best.score - 1e-9) best = { score: score, name: name, idx: idx };
+    });
+    return { indices: best.idx, name: best.name, scores: scores };
+  }
+
   function ditherIndices(rgb, w, h, pal, opts) {
     var name = opts.dither, space = metricSpace(opts.colorspace);
+    if (name === "auto") return autoDither(rgb, w, h, pal, opts).indices;
     var kernels = data().kernels;
     if (name === "sierra_lite") name = "sierra-lite";
     if (kernels[name]) return diffuse(rgb, w, h, pal, space, kernels[name], opts.serpentine);
@@ -723,6 +793,16 @@
   }
   function applyHardware(rgb, w, h, mode, opts) {
     var space = metricSpace(opts.colorspace), lab = space === "lab";
+    if (opts.dither === "auto") {
+      var best = null;
+      data().auto.hardware.forEach(function (name) {
+        var res = applyHardware(rgb, w, h, mode, Object.assign({}, opts, { dither: name }));
+        var score = perceivedError(rgb, indicesToRgb(res.indices, res.palette), w, h);
+        if (!best || score < best.score - 1e-9) best = { score: score, res: res, name: name };
+      });
+      best.res.report.dither = best.name;
+      return best.res;
+    }
     if (mode.kind === "ham") return applyHam(rgb, w, h, mode, opts);
     var cw = mode.cell[0], ch = mode.cell[1];
     var pw = Math.ceil(w / cw) * cw, ph = Math.ceil(h / ch) * ch;
@@ -1090,7 +1170,10 @@
     var alpha = hasAlpha(src) ? src.data : null;
     enhance(rgb, n, { invert: !!o.invert, contrast: +o.contrast, saturation: +o.saturation });
     var ts = targetSize(w, h, pixelSize), tw = ts[0], th = ts[1];
-    if (tw !== w || th !== h) rgb = (o.downscale === "nearest" ? nearestResample : boxResample)(rgb, w, h, 3, tw, th);
+    if (tw !== w || th !== h) {
+      if (o.downscale === "mode") rgb = modeResample(rgb, w, h, tw, th);
+      else rgb = (o.downscale === "nearest" ? nearestResample : boxResample)(rgb, w, h, 3, tw, th);
+    }
     if (mode && mode.pixelWidth > 1) {
       var narrow = Math.max(1, pyRound(tw / mode.pixelWidth));
       rgb = boxResample(rgb, tw, th, 3, narrow, th); tw = narrow;
@@ -1098,10 +1181,11 @@
     if (o.posterize) posterize(rgb, +o.posterize);
     for (var i = 0; i < rgb.length; i++) rgb[i] = clamp255(rgb[i]);
 
-    var pal, idx, report = null;
+    var pal, idx, report = null, chosenDither = o.dither;
     if (mode) {
       var hw = applyHardware(rgb, tw, th, mode, o);
       pal = hw.palette; idx = hw.indices; report = hw.report;
+      if (report.dither) chosenDither = report.dither;
     } else {
       if (o.customPalette && o.customPalette.length) pal = o.customPalette.map(function (c) { return typeof c === "string" ? hexToRgb(c) : c; });
       else if (o.palette === "auto") {
@@ -1109,7 +1193,11 @@
         for (i = 0; i < rgb.length; i++) ints[i] = Math.round(rgb[i]);
         pal = extractPalette(ints, tw * th, +o.colors || 16, o.seed);
       } else pal = resolvePalette(o.palette);
-      idx = Int32Array.from(ditherIndices(rgb, tw, th, pal, o));
+      if (o.dither === "auto") {
+        var auto = autoDither(rgb, tw, th, pal, o);
+        idx = Int32Array.from(auto.indices);
+        chosenDither = auto.name;
+      } else idx = Int32Array.from(ditherIndices(rgb, tw, th, pal, o));
     }
     if (o.cleanup) idx = cleanupOrphans(idx, tw, th, +o.cleanup);
     if (mode && mode.pixelWidth > 1) {
@@ -1156,7 +1244,7 @@
     for (i = 0; i < idx.length; i++) used.add(idx[i]);
     return {
       image: out, indices: idx, palette: pal, logicalWidth: tw, logicalHeight: th, alpha: artAlpha,
-      stats: { ms: Date.now() - t0, colorsUsed: used.size, paletteSize: pal.length, clash: report },
+      stats: { ms: Date.now() - t0, colorsUsed: used.size, paletteSize: pal.length, clash: report, dither: chosenDither },
     };
   }
 
@@ -1213,6 +1301,8 @@
     bayerMatrix: bayerMatrix,
     threshold: threshold,
     ditherIndices: ditherIndices,
+    perceivedError: perceivedError,
+    autoDither: autoDither,
     extractPalette: extractPalette,
     applyHardware: applyHardware,
     cleanupOrphans: cleanupOrphans,

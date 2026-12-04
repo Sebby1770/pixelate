@@ -221,3 +221,21 @@ test("tile-palette modes and Amiga HAM6 obey their rules", () => {
       assert.ok(diff <= 1 || ham.report.baseColors > 0);
     }
 });
+
+test("auto dither keeps the lowest eye-model error; mode downscale keeps flat colours", () => {
+  const w = 40, h = 24, rgb = gradient(w, h);
+  const auto = E.autoDither(rgb, w, h, PICO8, { ...DEFAULT_OPTS, dither: "auto" });
+  assert.ok(DATA.auto.candidates.includes(auto.name));
+  assert.equal(Math.min(...Object.values(auto.scores)), auto.scores[auto.name]);
+  assert.equal(E.perceivedError(rgb, rgb, w, h), 0);
+  const res = E.render({ palette: "pico8", dither: "auto", pixelSize: 20, upscale: 1 }, rgbaImage(40, 24, (x, y) => [x * 6, y * 10, 120]));
+  assert.ok(DATA.auto.candidates.includes(res.stats.dither));
+  const hw = E.render({ hardware: "zx", dither: "auto", pixelSize: 32, upscale: 1 }, rgbaImage(40, 24, (x, y) => [x * 6, y * 10, 120]));
+  assert.ok(DATA.auto.hardware.includes(hw.stats.dither));
+  const pal = E.resolvePalette("pico8");
+  const blocks = rgbaImage(50, 40, (x, y) => pal[(Math.floor(x / 10) + 5 * Math.floor(y / 10)) % 16]);
+  const flat = E.render({ palette: "pico8", downscale: "mode", dither: "none", pixelSize: 5, upscale: 1, saturation: 1 }, blocks);
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 5; x++) {
+    assert.deepEqual(flat.palette[flat.indices[y * 5 + x]], pal[(x + 5 * y) % 16]);
+  }
+});
