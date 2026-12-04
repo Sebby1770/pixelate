@@ -7,7 +7,7 @@
 ██╔═══╝ ██║ ██╔██╗ ██╔══╝  ██║     ██╔══██║   ██║   ██╔══╝
 ██║     ██║██╔╝ ██╗███████╗███████╗██║  ██║   ██║   ███████╗
 ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝
-        retro pixel art from any image  ·  v3.0.0
+        retro pixel art from any image  ·  v3.1.0
 ```
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9--3.14-blue.svg)](https://www.python.org/downloads/)
@@ -46,6 +46,14 @@
 ![dither compare](assets/compare_dithers.png)
 
 ---
+
+## What's new in 3.1
+
+- **`--dither auto`** — renders seven dithers and keeps the one that *looks* closest: both images are blurred in linear light (how dots blend at viewing distance) and compared in CIELAB. Works in hardware modes too.
+- **`pixelate analyze photo.jpg`** — ranks palette × dither combinations (hardware modes included) by that eye-model ΔE and prints the winning `convert` command. `--json` for scripts.
+- **`pixelate unscale sprite.png`** — detects the pixel grid of upscaled (even off-grid cropped) pixel art and restores one pixel per cell, by majority vote so JPEG specks don't win.
+- **`--downscale mode`** — majority-colour downscale that keeps flat-colour art and screenshots crisp instead of inventing blended edge colours.
+- The Studio gets `auto` dithering (showing which one won) and the `mode` downscale.
 
 ## What's new in 3.0
 
@@ -147,6 +155,19 @@ pixelate convert sprite.png --hardware nes -o sprite.h    # C header with palett
 pixelate swatches pico8 -o pico8.png                      # palette sheet (also hw:c64, .gpl, .hex)
 ```
 
+### Analyze, auto dither, unscale
+
+```bash
+pixelate analyze photo.jpg                                   # top 10 of 12 palettes × 7 dithers
+pixelate analyze photo.jpg --palettes pico8,hw:zx,hw:nes --dithers floyd,pattern --json
+pixelate convert photo.jpg --palette sweetie16 --dither auto # prints which dither won
+pixelate unscale sprite_4x.png -o sprite.png                 # detect grid, restore 1:1
+pixelate unscale screenshot.png --scale 3 --upscale 2        # force scale, re-enlarge cleanly
+pixelate convert screenshot.png --downscale mode --palette db16
+```
+
+`analyze` scores with the eye model in `pixelate.quality` (`perceived_error`, `rank`, `auto_dither`): Gaussian σ = 1 in linear light, then mean CIE76 ΔE. Lower is closer.
+
 ### Compare
 
 ```bash
@@ -209,9 +230,9 @@ pixelate convert IMAGE [OPTIONS]
       --palette-file    .hex or .gpl path
       --colors / --extract-method / --seed     auto palette controls
   -s, --pixel-size      long side in art pixels (8–1024)
-      --downscale       box (default) | lanczos | nearest
+      --downscale       box (default) | lanczos | nearest | mode
   -d, --dither          none | floyd | atkinson | bayer | stucki | burkes | sierra |
-                        sierra3 | sierra-lite | jjn | pattern | bluenoise | halftone
+                        sierra3 | sierra-lite | jjn | pattern | bluenoise | halftone | auto
       --bayer-size      2 | 4 | 8
       --colorspace      lab (default) | rgb | ciede2000
       --serpentine / --no-serpentine
@@ -231,6 +252,8 @@ pixelate sheet PATH... [--cols N] [--padding N] [--convert/--no-convert]
 pixelate ascii IMAGE [-w N] [-r RAMP] [--color/--no-color] [--invert]
 pixelate extract IMAGE -o FILE.gpl [--colors N] [--hex]
 pixelate swatches PALETTE|FILE|hw:MODE [-o FILE.png] [--cols N] [--size N]
+pixelate analyze IMAGE [--palettes a,b,hw:zx] [--dithers x,y] [-s N] [--top N] [--json]
+pixelate unscale IMAGE [-o OUT] [--scale N] [--method mode|center] [--upscale N]
 pixelate palettes | hardware | presets | dithers
 pixelate preview PALETTE
 ```

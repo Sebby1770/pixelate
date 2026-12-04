@@ -1,5 +1,5 @@
 {
- "version": "3.0.0",
+ "version": "3.1.0",
  "palettes": {
   "gameboy": [
    "#0f380f",
@@ -895,6 +895,22 @@
  "pattern": {
   "candidates": 16,
   "multiplier": 0.75
+ },
+ "auto": {
+  "candidates": [
+   "none",
+   "floyd",
+   "atkinson",
+   "sierra-lite",
+   "bayer",
+   "pattern",
+   "bluenoise"
+  ],
+  "hardware": [
+   "none",
+   "floyd",
+   "pattern"
+  ]
  },
  "thresholds": {
   "pattern": {
@@ -5183,7 +5199,8 @@
   "jjn": "Jarvis-Judice-Ninke, 12-tap diffusion",
   "pattern": "Knoll pattern dither (Bayer 8x8), palette-aware",
   "bluenoise": "Knoll pattern dither over blue noise, grain-free",
-  "halftone": "clustered-dot halftone screen"
+  "halftone": "clustered-dot halftone screen",
+  "auto": "tries 7 dithers, keeps the one that looks closest"
  },
  "hardware": {
   "zx": {

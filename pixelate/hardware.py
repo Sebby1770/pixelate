@@ -432,6 +432,9 @@ def apply_hardware(
     get_dither(key)  # validate name
     img = np.asarray(image, dtype=np.float64)
     metric = _metric_space(space)
+    if key == "auto":
+        from pixelate.quality import auto_hardware
+        return auto_hardware(img, hw, space=space, serpentine=serpentine, bayer_size=bayer_size)[0]
     if hw.kind == "ham":
         return _apply_ham(img, hw, key, metric, bayer_size)
     h, w = img.shape[:2]

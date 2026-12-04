@@ -89,7 +89,7 @@ def _common_convert_options(fn):
         ),
         click.option(
             "--downscale",
-            type=click.Choice(["box", "lanczos", "nearest"], case_sensitive=False),
+            type=click.Choice(["box", "lanczos", "nearest", "mode"], case_sensitive=False),
             default="box",
             show_default=True,
             help="Downscale filter (box is authentic/chunky; lanczos blurs; nearest is point-sample).",
@@ -625,6 +625,8 @@ def convert_cmd(
         f"[dim]({size_label}{' animated' if animated else ''})[/dim]"
     )
 
+    if str(dither).lower() == "auto":
+        console.print(f"[cyan]Auto dither:[/cyan] {result.info.get('pixelate_dither', 'auto')}")
     clash = result.info.get(HARDWARE_INFO_KEY) if not animated else None
     if clash:
         console.print(
@@ -1303,3 +1305,79 @@ def swatches_cmd(palette_name: str, output_path: Optional[Path], cols: int, swat
     output_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(output_path)
     console.print(f"[bold green]✓[/bold green] Saved: [cyan]{output_path}[/cyan]  [dim]({sheet.size[0]}×{sheet.size[1]})[/dim]")
+
+
+@cli.command("analyze")
+@click.argument("input_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--palettes", default=None, help="Comma list of palettes (and hw:MODE). Default: 12 classics.")
+@click.option("--dithers", default=None, help="Comma list of dithers. Default: the auto candidates.")
+@click.option("-s", "--pixel-size", type=click.IntRange(8, 512), default=96, show_default=True)
+@click.option("--top", type=click.IntRange(1, 500), default=10, show_default=True)
+@click.option("--json", "as_json", is_flag=True, help="Print the full ranking as JSON.")
+def analyze_cmd(input_path: Path, palettes: Optional[str], dithers: Optional[str], pixel_size: int,
+                top: int, as_json: bool) -> None:
+    """Rank palette × dither combinations by how close they look to IMAGE."""
+    import json as _json
+
+    from pixelate.quality import AUTO_CANDIDATES, DEFAULT_ANALYZE_PALETTES, rank
+
+    pal_list = [p.strip() for p in palettes.split(",") if p.strip()] if palettes else list(DEFAULT_ANALYZE_PALETTES)
+    dith_list = [d.strip() for d in dithers.split(",") if d.strip()] if dithers else list(AUTO_CANDIDATES)
+    for p in pal_list:
+        if p.lower().startswith("hw:"):
+            try:
+                get_hardware_mode(p[3:])
+            except KeyError as exc:
+                raise click.ClickException(str(exc.args[0])) from exc
+        else:
+            _validate_palette_name(p, None)
+    for d in dith_list:
+        if d.lower() not in DITHER_ALGORITHMS or d.lower() == "auto":
+            raise click.ClickException(f"Unknown dither '{d}'. Run `pixelate dithers`.")
+    rows = rank(input_path, pal_list, dith_list, pixel_size=pixel_size)
+    if as_json:
+        click.echo(_json.dumps(rows, indent=2))
+        return
+    print_banner()
+    table = Table(title=f"[bold cyan]Closest looks · {input_path.name} @ {pixel_size}px[/bold cyan]",
+                  border_style="green", header_style="bold magenta")
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Palette", style="yellow")
+    table.add_column("Dither", style="cyan")
+    table.add_column("ΔE (eye)", justify="right")
+    table.add_column("Colors", justify="right", style="dim")
+    for i, row in enumerate(rows[:top], 1):
+        table.add_row(str(i), str(row["palette"]), str(row["dither"]), f"{row['score']:.2f}", str(row["colors"]))
+    console.print(table)
+    best = rows[0]
+    flag = f"--hardware {str(best['palette'])[3:]}" if str(best["palette"]).startswith("hw:") else f"--palette {best['palette']}"
+    console.print(f"[dim]Lower ΔE = closer after eye blur. {len(rows)} combinations scored.[/dim]")
+    console.print(f"[bold green]Best:[/bold green] pixelate convert {input_path} {flag} --dither {best['dither']} --pixel-size {pixel_size}")
+
+
+@cli.command("unscale")
+@click.argument("input_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("-o", "--output", "output_path", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Output PNG (default: <input>_1x.png).")
+@click.option("--scale", type=click.IntRange(1, 256), default=None, help="Force the scale (skip detection).")
+@click.option("--method", type=click.Choice(["mode", "center"], case_sensitive=False), default="mode",
+              show_default=True, help="Colour per cell: majority vote or centre sample.")
+@click.option("--upscale", type=click.IntRange(1, 32), default=1, show_default=True,
+              help="Re-enlarge cleanly (nearest) after restoring.")
+def unscale_cmd(input_path: Path, output_path: Optional[Path], scale: Optional[int], method: str, upscale: int) -> None:
+    """Detect the pixel grid of upscaled pixel art and restore its true resolution."""
+    from pixelate.unscale import unscale
+
+    with Image.open(input_path) as src:
+        restored, det = unscale(src, scale=scale, method=method)
+        src_size = src.size
+    if upscale > 1:
+        restored = restored.resize((restored.width * upscale, restored.height * upscale), Image.Resampling.NEAREST)
+    if output_path is None:
+        output_path = input_path.with_name(f"{input_path.stem}_1x.png")
+    output_path = save_image(restored, output_path)
+    console.print(
+        f"[cyan]Grid:[/cyan] {det['scale_x']}×{det['scale_y']} px per pixel · offset ({det['offset_x']}, {det['offset_y']}) · "
+        f"confidence {det['confidence']:.0%}"
+    )
+    console.print(f"[bold green]✓[/bold green] {src_size[0]}×{src_size[1]} → {restored.width}×{restored.height}: [cyan]{output_path}[/cyan]")
