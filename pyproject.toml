@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pixelate"
-version = "3.0.0"
+version = "3.1.0"
 description = "Retro pixel art converter: ZX Spectrum / C64 / MSX / NES attribute-clash emulation, Knoll pattern and blue-noise dithering, a fast LUT error-diffusion engine, presets, SVG/JSON/C export, CRT effects, animation, and a browser Studio."
 readme = "README.md"
 requires-python = ">=3.9"

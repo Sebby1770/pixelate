@@ -191,6 +191,8 @@ def pixelate_animation(
             **extra,
         )
         out_frames.append(result)
+        # dither="auto" decides once (first frame) so every frame matches
+        dither = result.info.get("pixelate_dither", dither)
 
     if output is not None:
         shared = None

@@ -461,6 +461,20 @@ def halftone(
     return _pattern_rgb(image, palette, halftone_matrix(), space)
 
 
+def auto(
+    image: np.ndarray,
+    palette: np.ndarray,
+    space: str = "lab",
+    serpentine: bool = True,
+) -> np.ndarray:
+    """Try several dithers and keep the one that looks closest (see :mod:`pixelate.quality`)."""
+    from pixelate.quality import auto_dither
+
+    pal = np.asarray(palette)
+    idx, _name, _scores = auto_dither(image, pal, space=space, serpentine=serpentine)
+    return np.clip(pal[idx], 0, 255).astype(np.uint8)
+
+
 DITHER_ALGORITHMS: dict[str, Callable[..., np.ndarray]] = {
     "none": quantize_no_dither,
     "floyd": floyd_steinberg,
@@ -476,6 +490,7 @@ DITHER_ALGORITHMS: dict[str, Callable[..., np.ndarray]] = {
     "pattern": pattern,
     "bluenoise": bluenoise,
     "halftone": halftone,
+    "auto": auto,
 }
 
 # Accepted spellings that are not listed as CLI choices.
@@ -502,6 +517,7 @@ DITHER_DESCRIPTIONS = {
     "pattern": "Knoll pattern dither (Bayer 8x8), palette-aware",
     "bluenoise": "Knoll pattern dither over blue noise, grain-free",
     "halftone": "clustered-dot halftone screen",
+    "auto": "tries 7 dithers, keeps the one that looks closest",
 }
 
 
@@ -534,6 +550,9 @@ def dither_indices(
     if key in KERNELS or key == "sierra_lite":
         kernel = KERNELS["sierra-lite" if key == "sierra_lite" else key]
         return diffuse_indices(image, pal, kernel, serpentine=serpentine, space=space)
+    if key == "auto":
+        from pixelate.quality import auto_dither
+        return auto_dither(image, pal, space=space, serpentine=serpentine, bayer_size=bayer_size)[0].astype(np.uint8)
     if key == "pattern":
         return pattern_indices(image, pal, bayer_matrix(8), space=space)
     if key == "bluenoise":

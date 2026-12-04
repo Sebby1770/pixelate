@@ -218,6 +218,7 @@
     renderSwatches(res);
     const s = res.stats;
     let text = `${img.width}×${img.height} · art ${res.logicalWidth}×${res.logicalHeight} · ${s.colorsUsed}/${s.paletteSize} colors · ${s.ms} ms`;
+    if (state.dither === "auto" && s.dither) text += ` · auto → ${s.dither}`;
     if (s.clash) {
       const c = s.clash;
       if (c.modifiedPixels != null) text += ` · ${c.mode}: ${c.baseColors} base colors, ${c.modifiedPixels}% hold-and-modify`;

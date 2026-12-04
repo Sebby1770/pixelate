@@ -27,6 +27,7 @@ from pixelate.dithering import (  # noqa: E402
 from pixelate.hardware import HARDWARE_MODES  # noqa: E402
 from pixelate.palettes import PALETTES  # noqa: E402
 from pixelate.presets import PRESETS  # noqa: E402
+from pixelate.quality import AUTO_CANDIDATES, HARDWARE_AUTO_CANDIDATES  # noqa: E402
 
 OUT = ROOT / "web" / "data.json"
 OUT_JS = ROOT / "web" / "data.js"
@@ -51,6 +52,7 @@ def build() -> dict:
         "paletteAliases": aliases,
         "kernels": {k: [list(t) for t in v] for k, v in KERNELS.items()},
         "pattern": {"candidates": PATTERN_CANDIDATES, "multiplier": PATTERN_ERROR_MULTIPLIER},
+        "auto": {"candidates": list(AUTO_CANDIDATES), "hardware": list(HARDWARE_AUTO_CANDIDATES)},
         "thresholds": {
             name: {"size": int(m.shape[0]), "ranks": [int(v) for v in (m * m.size).round().ravel()]}
             for name, m in (

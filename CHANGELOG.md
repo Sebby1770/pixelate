@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.1.0] — 2026-12-04
+
+### Added
+
+- **Perceptual scoring** (`pixelate/quality.py`) — `eye_blur()` (Gaussian σ=1 in linear light) and `perceived_error()` (mean CIE76 ΔE after the blur), so dithers are judged the way they look from a distance.
+- **`dither="auto"`** — tries none / floyd / atkinson / sierra-lite / bayer / pattern / bluenoise and keeps the lowest perceived error (hardware modes try none / floyd / pattern inside the cell rules). The winner is on `result.info["pixelate_dither"]`, printed by the CLI, and chosen once for animations so frames match.
+- **`pixelate analyze`** + `rank()` — score palette × dither combinations (incl. `hw:` modes) against the source, print the top N and the winning command; `--json` output.
+- **`pixelate unscale`** + `detect_scale()` / `unscale()` (`pixelate/unscale.py`) — find the integer grid and offset of upscaled pixel art from run boundaries and restore it (majority vote or centre sample); keeps alpha; `--scale` to force, `--upscale` to re-enlarge.
+- **`--downscale mode`** / `mode_resize()` — vectorized majority-colour downscale for flat-colour art.
+- Studio: `auto` dither (status shows the winner) and `mode` downscale, ported to `web/engine.js` with node tests.
+
 ## [3.0.0] — 2026-11-22
 
 ### Added
