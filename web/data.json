@@ -1,5 +1,5 @@
 {
- "version": "3.1.0",
+ "version": "3.2.0",
  "palettes": {
   "gameboy": [
    "#0f380f",
@@ -5184,7 +5184,8 @@
   "chromatic": 0,
   "color_bleed": 0.0,
   "curvature": 0.0,
-  "cleanup": 0
+  "cleanup": 0,
+  "stable": 0.0
  },
  "dithers": {
   "none": "nearest color only",

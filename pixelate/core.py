@@ -33,6 +33,9 @@ INDICES_INFO_KEY = "pixelate_indices"
 HARDWARE_INFO_KEY = "pixelate_hardware"
 # Dither actually used (resolves dither="auto")
 DITHER_INFO_KEY = "pixelate_dither"
+# Indices straight from quantization (before cleanup / outline / wide pixels),
+# fed back as ``previous_indices`` for temporally stable animation
+RAW_INDICES_INFO_KEY = "pixelate_raw_indices"
 
 
 def image_has_alpha(img: Image.Image) -> bool:
@@ -665,6 +668,8 @@ def pixelate_image(
     curvature: float = 0.0,
     cleanup: int = 0,
     preset: Optional[str] = None,
+    stable: float = 0.0,
+    previous_indices: Optional[np.ndarray] = None,
 ) -> Image.Image:
     """
     Convert an image into retro pixel art.
@@ -755,6 +760,15 @@ def pixelate_image(
     preset : str, optional
         Named recipe from :mod:`pixelate.presets`; any argument you pass
         that differs from its default overrides the preset.
+    stable : float
+        Temporal stability for animation / video frames, in ΔE (CIE76):
+        a pixel keeps its colour from *previous_indices* unless the newly
+        chosen colour is more than *stable* closer to the source. Removes
+        the "boiling" of error-diffusion dithers between frames. 0 = off;
+        ignored for hardware modes (cell rules change between frames).
+    previous_indices : ndarray, optional
+        The previous frame's ``result.info["pixelate_raw_indices"]``.
+        :func:`pixelate.animation.pixelate_animation` passes it for you.
 
     Returns
     -------
@@ -859,6 +873,10 @@ def pixelate_image(
             serpentine=serpentine, bayer_size=bayer_size,
         ).astype(np.int64)
 
+    if stable and previous_indices is not None and hw_mode is None:
+        idx = _stabilize(idx, np.asarray(previous_indices), arr, palette_arr, float(stable))
+    raw_idx = np.asarray(idx, dtype=np.int64).copy()
+
     if cleanup:
         from pixelate.effects import cleanup_orphans
         idx = cleanup_orphans(idx, passes=int(cleanup))
@@ -918,9 +936,27 @@ def pixelate_image(
     out.info[PALETTE_INFO_KEY] = palette_colors
     out.info[INDICES_INFO_KEY] = np.asarray(idx, dtype=np.int64)
     out.info[DITHER_INFO_KEY] = chosen_dither
+    out.info[RAW_INDICES_INFO_KEY] = raw_idx
     if hw_report is not None:
         out.info[HARDWARE_INFO_KEY] = hw_report
     return out
+
+
+def _stabilize(
+    idx: np.ndarray,
+    prev: np.ndarray,
+    art: np.ndarray,
+    palette_arr: np.ndarray,
+    threshold: float,
+) -> np.ndarray:
+    """Keep *prev* where it is within *threshold* ΔE of the newly chosen colour's fit."""
+    if prev.shape != idx.shape or prev.size == 0 or int(prev.max()) >= palette_arr.shape[0] or int(prev.min()) < 0:
+        return idx
+    lab = srgb_to_lab(np.clip(art, 0, 255).reshape(-1, 3)).reshape(art.shape)
+    pal_lab = srgb_to_lab(np.clip(palette_arr, 0, 255))
+    e_new = np.linalg.norm(lab - pal_lab[idx], axis=-1)
+    e_prev = np.linalg.norm(lab - pal_lab[prev], axis=-1)
+    return np.where(e_prev <= e_new + threshold, prev, idx).astype(np.int64)
 
 
 _DEFAULTS_CACHE: Dict[str, object] = {}
@@ -931,7 +967,7 @@ def _defaults() -> Dict[str, object]:
     if not _DEFAULTS_CACHE:
         import inspect
         for name, param in inspect.signature(pixelate_image).parameters.items():
-            if name in ("src", "preset"):
+            if name in ("src", "preset", "previous_indices"):
                 continue
             _DEFAULTS_CACHE[name] = param.default
     return _DEFAULTS_CACHE

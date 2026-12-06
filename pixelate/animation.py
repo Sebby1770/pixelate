@@ -163,7 +163,11 @@ def pixelate_animation(
         )
 
     out_frames: FrameList = []
+    prev_raw = None
     for frame in source_frames:
+        frame_extra = dict(extra)
+        if prev_raw is not None and extra.get("stable"):
+            frame_extra["previous_indices"] = prev_raw
         result = pixelate_image(
             frame,
             palette=palette_arg,
@@ -188,8 +192,9 @@ def pixelate_animation(
             seed=seed,
             downscale=downscale,
             distance=distance,
-            **extra,
+            **frame_extra,
         )
+        prev_raw = result.info.get("pixelate_raw_indices")
         out_frames.append(result)
         # dither="auto" decides once (first frame) so every frame matches
         dither = result.info.get("pixelate_dither", dither)

@@ -221,3 +221,18 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------- contact sheet */
+.sheet { flex: 1; min-height: 0; overflow: auto; padding: var(--s4); }
+body.sheet-open .viewport { display: none; }
+.sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
+.sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--s3); }
+.tile {
+  appearance: none; display: grid; gap: 6px; align-content: start; text-align: left; cursor: pointer;
+  padding: var(--s2); border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--panel); color: var(--text);
+  font: 12px/1.3 var(--mono);
+}
+.tile:hover, .tile:focus-visible { border-color: var(--accent); }
+.tile canvas { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; image-rendering: pixelated; background: #000; border-radius: 3px; }
+.tile strong { color: var(--accent); font-weight: 600; }
+.tile small { color: var(--dim); }

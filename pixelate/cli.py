@@ -232,6 +232,13 @@ def _common_convert_options(fn):
             help="CRT barrel curvature (try 0.06).",
         ),
         click.option(
+            "--stable",
+            type=click.FloatRange(0.0, 50.0),
+            default=0.0,
+            show_default=True,
+            help="Animations: keep a pixel's colour unless the new one is this many ΔE better (try 6).",
+        ),
+        click.option(
             "--cleanup",
             type=click.IntRange(0, 4),
             default=0,
@@ -247,7 +254,7 @@ def _common_convert_options(fn):
 
 _STUDIO_KEYS = (
     "preset", "presets_file", "hardware", "upscaler", "outline", "outline_color",
-    "grid", "chromatic", "color_bleed", "curvature", "cleanup",
+    "grid", "chromatic", "color_bleed", "curvature", "cleanup", "stable",
 )
 _EXTRA_META = "pixelate_extra"
 _PRESET_META = "pixelate_preset"
@@ -321,7 +328,7 @@ def _studio_summary(extras: Dict[str, Any]) -> str:
         bits.append(f"hardware={get_hardware_mode(extras['hardware']).name}")
     if extras.get("upscaler", "nearest") != "nearest":
         bits.append(f"upscaler={extras['upscaler']}")
-    for key in ("outline", "chromatic", "color_bleed", "curvature", "cleanup"):
+    for key in ("outline", "chromatic", "color_bleed", "curvature", "cleanup", "stable"):
         if extras.get(key):
             bits.append(f"{key.replace('_', '-')}={extras[key]}")
     if extras.get("grid"):

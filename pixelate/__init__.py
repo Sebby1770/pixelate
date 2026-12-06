@@ -1,6 +1,6 @@
 """PIXELATE — retro pixel art converter."""
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 __author__ = "Seb"
 
 from pixelate.animation import is_animated, pixelate_animation
