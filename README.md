@@ -7,7 +7,7 @@
 ██╔═══╝ ██║ ██╔██╗ ██╔══╝  ██║     ██╔══██║   ██║   ██╔══╝
 ██║     ██║██╔╝ ██╗███████╗███████╗██║  ██║   ██║   ███████╗
 ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝
-        retro pixel art from any image  ·  v3.2.0
+        retro pixel art from any image  ·  v3.3.0
 ```
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9--3.14-blue.svg)](https://www.python.org/downloads/)
@@ -46,6 +46,18 @@
 ![dither compare](assets/compare_dithers.png)
 
 ---
+
+## What's new in 3.3
+
+- **`pixelate tiles`** — turn art into a real tileset: 8×8 (or 8×16) tiles deduplicated **including mirrored copies** (flip bits in the map), a check against NES / Game Boy / SNES tile budgets, and `--max-tiles N` to fold the least-used tiles into their closest match until it fits. Exports the tileset PNG, a tile map (`.json`, Tiled `.csv` with flip flags, `.h`), and hardware tile data: **Game Boy `.2bpp`** (colour 0 = lightest) and **NES `.chr`**.
+- **`pixelate frames DIR -o anim.gif --fps 12`** — pixelate a numbered frame sequence into one animated GIF (works with `--stable`, presets and hardware modes); `pixelate_animation()` accepts a list of frames.
+- **Studio** shows how many unique 8×8 tiles the art needs, and warns past the NES/GB 256-tile limit.
+
+```bash
+pixelate tiles level.png --palette gameboy --pixel-size 160 --max-tiles 256 --2bpp level.2bpp --map level.json
+pixelate tiles sprite.png --no-convert --tile 8x16 --chr sprite.chr --preview check.png
+pixelate frames ./walk_frames -o walk.gif --fps 12 --palette pico8 --dither floyd --stable 6
+```
 
 ## What's new in 3.2
 
@@ -262,6 +274,8 @@ pixelate extract IMAGE -o FILE.gpl [--colors N] [--hex]
 pixelate swatches PALETTE|FILE|hw:MODE [-o FILE.png] [--cols N] [--size N]
 pixelate analyze IMAGE [--palettes a,b,hw:zx] [--dithers x,y] [-s N] [--top N] [--json]
 pixelate unscale IMAGE [-o OUT] [--scale N] [--method mode|center] [--upscale N]
+pixelate tiles IMAGE [-o tiles.png] [--tile 8|8x16] [--no-flips] [--max-tiles N] [--map F.json|.csv|.h] [--chr F] [--2bpp F] [--preview F] [--no-convert] [convert options]
+pixelate frames PATH... -o anim.gif [--fps N] [convert options]
 pixelate palettes | hardware | presets | dithers
 pixelate preview PALETTE
 ```

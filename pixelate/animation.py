@@ -10,7 +10,7 @@ from the working colors (Pillow is not allowed to invent extra colors).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union, cast
 
 from PIL import Image, ImageOps
 
@@ -81,7 +81,7 @@ def load_frames(src: Union[PathLike, Image.Image]) -> Tuple[FrameList, DurationL
 
 
 def pixelate_animation(
-    src: Union[PathLike, Image.Image],
+    src: Union[PathLike, Image.Image, Sequence[Union[PathLike, Image.Image]]],
     *,
     palette: str = "gameboy",
     pixel_size: int = 96,
@@ -107,6 +107,7 @@ def pixelate_animation(
     downscale: str = "box",
     distance: Optional[str] = None,
     preset: Optional[str] = None,
+    frame_duration: int = 100,
     **extra: Any,
 ) -> Union[Image.Image, Tuple[FrameList, DurationList]]:
     """
@@ -124,6 +125,8 @@ def pixelate_animation(
     preset :
         Named recipe (see :mod:`pixelate.presets`); explicit non-default
         arguments win. Resolved once so every frame shares one look.
+    frame_duration :
+        Milliseconds per frame when *src* is a list of frames (paths or images).
     **extra :
         Any other :func:`pixelate.core.pixelate_image` keyword (``hardware``,
         ``upscaler``, ``outline``, ``grid``, ``chromatic``, ``color_bleed``,
@@ -145,9 +148,16 @@ def pixelate_animation(
         given = {k: v for k, v in locals().items() if k in _defaults()}
         given.update(extra)
         merged = merge_preset(preset, given, _defaults())
-        return pixelate_animation(src, output=output, **merged)
+        return pixelate_animation(src, output=output, frame_duration=frame_duration, **merged)
 
-    source_frames, durations = load_frames(src)
+    if isinstance(src, (list, tuple)):  # a frame sequence (paths or images)
+        source_frames = [
+            _working_frame(ImageOps.exif_transpose(Image.open(p)) if isinstance(p, (str, Path)) else p)
+            for p in src
+        ]
+        durations = [int(frame_duration)] * len(source_frames)
+    else:
+        source_frames, durations = load_frames(cast(Union[PathLike, Image.Image], src))
 
     # For auto palette, extract once from the first frame so colors stay stable
     palette_arg: Union[str, Sequence] = palette
