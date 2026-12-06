@@ -16,6 +16,7 @@ function reply(id, res) {
       id,
       image: { width: img.width, height: img.height, data: img.data },
       indices,
+      rawIndices: res.rawIndices ? Int32Array.from(res.rawIndices) : null,
       alpha,
       palette: res.palette,
       logicalWidth: res.logicalWidth,

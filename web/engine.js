@@ -1199,6 +1199,18 @@
         chosenDither = auto.name;
       } else idx = Int32Array.from(ditherIndices(rgb, tw, th, pal, o));
     }
+    if (!mode && +o.stability > 0 && o.previousIndices && o.previousIndices.length === idx.length) {
+      // Temporal stability (Python _stabilize): keep last frame's colour unless the new one is clearly better.
+      var palLab = pal.map(function (c) { return srgbToLab(c[0], c[1], c[2]); }), prevIdx = o.previousIndices, thr = +o.stability;
+      for (i = 0; i < idx.length; i++) {
+        var pk = prevIdx[i];
+        if (pk < 0 || pk >= pal.length || pk === idx[i]) continue;
+        var Ls = srgbToLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]), an = palLab[idx[i]], ap = palLab[pk];
+        var en = Math.hypot(Ls[0] - an[0], Ls[1] - an[1], Ls[2] - an[2]), ep = Math.hypot(Ls[0] - ap[0], Ls[1] - ap[1], Ls[2] - ap[2]);
+        if (ep <= en + thr) idx[i] = pk;
+      }
+    }
+    var rawIndices = Int32Array.from(idx);
     if (o.cleanup) idx = cleanupOrphans(idx, tw, th, +o.cleanup);
     if (mode && mode.pixelWidth > 1) {
       var wide = new Int32Array(tw * mode.pixelWidth * th);
@@ -1243,7 +1255,7 @@
     var used = new Set();
     for (i = 0; i < idx.length; i++) used.add(idx[i]);
     return {
-      image: out, indices: idx, palette: pal, logicalWidth: tw, logicalHeight: th, alpha: artAlpha,
+      image: out, indices: idx, rawIndices: rawIndices, palette: pal, logicalWidth: tw, logicalHeight: th, alpha: artAlpha,
       stats: { ms: Date.now() - t0, colorsUsed: used.size, paletteSize: pal.length, clash: report, dither: chosenDither },
     };
   }

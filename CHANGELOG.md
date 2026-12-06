@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.2.0] — 2026-12-06
+
+### Added
+
+- **Temporal stability** — `pixelate_image(..., stable=ΔE, previous_indices=...)`, `pixelate_animation(..., stable=ΔE)` and `--stable` keep each pixel's previous palette index unless the new one fits the source more than ΔE (CIE76) better; results expose `info["pixelate_raw_indices"]` (pre-cleanup/outline) to feed the next frame. Hardware modes are skipped (their cell rules change per frame).
+- **Studio animated input** — animated GIF / WebP / APNG decoded with `ImageDecoder` (up to 300 frames, capped at 640 px), Play / Pause (`P`) through the worker with stability, and GIF export of every frame with real delays (per-frame palettes when they change).
+- **Studio contact sheet** (`S`) — hardware modes, presets or dithers rendered side by side on a downsized copy of the image; click to apply.
+- **Studio video stability** slider for webcam and playback; the JS engine returns `rawIndices` and honours `previousIndices` / `stability`.
+
 ## [3.1.0] — 2026-12-04
 
 ### Added

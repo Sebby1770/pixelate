@@ -49,11 +49,24 @@
           <button type="button" data-zoom="8" aria-pressed="false">8×</button>
         </div>
         <button id="compare" class="btn small" type="button" aria-pressed="false">Before / after</button>
+        <button id="sheetBtn" class="btn small" type="button" aria-pressed="false">Contact sheet</button>
+        <button id="play" class="btn small" type="button" aria-pressed="false" hidden>▶ Play</button>
         <label class="split-label" id="splitLabel" hidden>
           <span class="visually-hidden">Split position</span>
           <input id="split" type="range" min="0" max="100" value="50" />
         </label>
         <span id="busy" class="busy" aria-hidden="true"></span>
+      </div>
+      <div class="sheet" id="sheet" hidden>
+        <div class="sheet-head">
+          <div class="seg" role="group" aria-label="Contact sheet contents">
+            <button type="button" data-sheet="hardware" aria-pressed="true">Hardware</button>
+            <button type="button" data-sheet="presets" aria-pressed="false">Presets</button>
+            <button type="button" data-sheet="dithers" aria-pressed="false">Dithers</button>
+          </div>
+          <span class="hint">Your image in every option — click one to use it.</span>
+        </div>
+        <div class="sheet-grid" id="sheetGrid"></div>
       </div>
       <div class="viewport" id="viewport" tabindex="0" aria-label="Pixel art preview">
         <div class="canvas-wrap" id="canvasWrap">
@@ -106,6 +119,8 @@
             <label class="field bayer-only"><span>Bayer size</span><select data-key="bayerSize"><option value="2">2×2</option><option value="4">4×4</option><option value="8">8×8</option></select></label>
             <label class="check"><input type="checkbox" data-key="serpentine" /> Serpentine</label>
           </div>
+          <label class="field"><span>Video stability <output data-for="stable"></output></span><input type="range" min="0" max="20" step="1" data-key="stable" /></label>
+          <p class="hint">Webcam and animations: keep a pixel's colour unless the new one is clearly better — stops dithers flickering.</p>
         </div>
       </details>
 
@@ -175,6 +190,8 @@
       <dt><kbd>0</kbd></dt><dd>Fit to screen</dd>
       <dt><kbd>D</kbd></dt><dd>Download PNG</dd>
       <dt><kbd>V</kbd></dt><dd>Start / stop webcam GIF recording</dd>
+      <dt><kbd>S</kbd></dt><dd>Contact sheet</dd>
+      <dt><kbd>P</kbd></dt><dd>Play / pause an animated GIF or WebP</dd>
       <dt><kbd>R</kbd></dt><dd>Random preset</dd>
       <dt><kbd>Ctrl/⌘ V</kbd></dt><dd>Paste an image</dd>
       <dt><kbd>?</kbd></dt><dd>This help</dd>
