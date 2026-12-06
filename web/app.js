@@ -16,6 +16,7 @@
     hardware: "",
     customPalette: null,
     outlineColor: null,
+    stable: 0,
   });
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -44,6 +45,10 @@
     file: $("#file"),
     webcam: $("#webcam"),
     record: $("#record"),
+    play: $("#play"),
+    sheet: $("#sheet"),
+    sheetBtn: $("#sheetBtn"),
+    sheetGrid: $("#sheetGrid"),
     share: $("#share"),
     help: $("#help"),
     helpDialog: $("#helpDialog"),
@@ -66,6 +71,11 @@
   let worker = null;
   let camStream = null;
   let camBusy = false;
+  let animation = null; // { frames: [source], delays: [ms], name }
+  let animIndex = 0;
+  let animTimer = 0;
+  let sheetKind = "hardware";
+  let sheetToken = 0;
   let recording = null; // { frames: [{indices, palette, w, h, t}], start }
 
   // ------------------------------------------------------------ populate
@@ -111,6 +121,7 @@
     if (key === "chromatic" || key === "outline") return v ? `${v}px` : "off";
     if (key === "colorBleed" || key === "curvature") return v ? Number(v).toFixed(2) : "off";
     if (key === "upscale") return `${v}×`;
+    if (key === "stable") return v ? `${v} ΔE` : "off";
     if (key === "pixelSize") return `${v}px`;
     if (typeof v === "number" && !Number.isInteger(v)) return v.toFixed(2);
     return String(v);
@@ -163,6 +174,8 @@
     p.posterize = state.posterize ? Number(state.posterize) : null;
     p.seed = state.seed == null ? null : Number(state.seed);
     p.outlineColor = state.outlineColor || null;
+    p.stability = Number(state.stable) || 0;
+    delete p.stable;
     return p;
   }
   function parseHexList(text) {
@@ -317,8 +330,8 @@
   }
 
   // ------------------------------------------------------------- source
-  function imageToSource(drawable, w, h, name) {
-    const scale = Math.min(1, MAX_SOURCE / Math.max(w, h));
+  function imageToSource(drawable, w, h, name, cap = MAX_SOURCE) {
+    const scale = Math.min(1, cap / Math.max(w, h));
     const cw = Math.max(1, Math.round(w * scale));
     const ch = Math.max(1, Math.round(h * scale));
     const c = document.createElement("canvas");
@@ -341,6 +354,18 @@
       toast("That file is not an image");
       return;
     }
+    decodeAnimation(file).then((anim) => {
+      if (anim) {
+        setAnimation(anim);
+        setSource(anim.frames[0]);
+        els.status.textContent = `Loaded ${file.name}: ${anim.frames.length} frames — press P to play, GIF exports them all`;
+        return;
+      }
+      loadStill(file);
+    });
+  }
+  function loadStill(file) {
+    setAnimation(null);
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -420,6 +445,7 @@
     await els.video.play().catch(() => {});
     els.webcam.setAttribute("aria-pressed", "true");
     els.webcam.textContent = "Stop webcam";
+    setAnimation(null);
     els.record.hidden = false;
     sourceName = "webcam";
     requestAnimationFrame(camLoop);
@@ -433,6 +459,181 @@
     els.record.hidden = true;
     if (source && worker) worker.postMessage({ type: "source", image: { width: source.width, height: source.height, data: source.data } });
   }
+  function framedParams() {
+    const p = params();
+    if (p.stability && last && last.rawIndices) p.previousIndices = last.rawIndices;
+    return p;
+  }
+
+  // ---------------------------------------------------- animated input
+  async function decodeAnimation(file) {
+    if (typeof ImageDecoder === "undefined" || !/image\/(gif|webp|apng|png)/.test(file.type)) return null;
+    try {
+      const dec = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type });
+      await dec.tracks.ready;
+      const count = Math.min(dec.tracks.selectedTrack ? dec.tracks.selectedTrack.frameCount : 1, 300);
+      if (count < 2) { dec.close(); return null; }
+      const frames = [], delays = [];
+      for (let i = 0; i < count; i++) {
+        const { image } = await dec.decode({ frameIndex: i });
+        frames.push(imageToSource(image, image.displayWidth, image.displayHeight, file.name, 640));
+        delays.push(Math.max(20, (image.duration || 100000) / 1000));
+        image.close();
+      }
+      dec.close();
+      return { frames, delays, name: file.name };
+    } catch (_) {
+      return null;
+    }
+  }
+  function setAnimation(anim) {
+    stopPlayback();
+    animation = anim;
+    animIndex = 0;
+    els.play.hidden = !anim;
+  }
+  function togglePlayback() {
+    if (!animation) return;
+    if (animTimer) return stopPlayback();
+    els.play.setAttribute("aria-pressed", "true");
+    els.play.textContent = "❚❚ Pause";
+    const tick = () => {
+      if (!animation) return;
+      if (!camBusy) {
+        animIndex = (animIndex + 1) % animation.frames.length;
+        const frame = animation.frames[animIndex];
+        source = { width: frame.width, height: frame.height, data: frame.data };
+        camBusy = true;
+        const id = ++jobId;
+        pendingId = id;
+        const fp = framedParams();
+        if (worker) worker.postMessage({ type: "frame", id, params: fp, image: { width: frame.width, height: frame.height, data: frame.data } });
+        else {
+          try { handleResult(Object.assign({ id }, E.render(fp, source))); } catch (err) { handleError(id, err); }
+        }
+      }
+      animTimer = setTimeout(tick, animation.delays[animIndex] || 100);
+    };
+    animTimer = setTimeout(tick, 0);
+  }
+  function stopPlayback() {
+    clearTimeout(animTimer);
+    animTimer = 0;
+    camBusy = false;
+    els.play.setAttribute("aria-pressed", "false");
+    els.play.textContent = "▶ Play";
+  }
+  async function exportAnimation(base) {
+    const anim = animation;
+    const frames = [];
+    let prev = null;
+    const p0 = params();
+    for (let i = 0; i < anim.frames.length; i++) {
+      const p = Object.assign({}, p0);
+      if (p.stability && prev) p.previousIndices = prev;
+      const res = E.render(p, anim.frames[i]);
+      prev = res.rawIndices;
+      const f = gifFrame(res);
+      if (!f) return toast("GIF needs 256 colours or fewer");
+      frames.push(Object.assign(f, { delay: anim.delays[i] }));
+      if (i % 3 === 0) {
+        els.status.textContent = `Rendering frame ${i + 1} / ${anim.frames.length}…`;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    const same = frames.every((f) => JSON.stringify(f.palette) === JSON.stringify(frames[0].palette));
+    const bytes = PixelateGIF.encodeGIF({
+      width: frames[0].w, height: frames[0].h, palette: frames[0].palette, loop: 0,
+      frames: frames.map((f) => ({ indices: f.indices, palette: same ? null : f.palette, delay: f.delay })),
+    });
+    download(new Blob([bytes], { type: "image/gif" }), base + ".gif");
+    toast(`Saved ${frames.length}-frame GIF`);
+    els.status.textContent = `Exported ${frames.length} frames`;
+  }
+
+  // ------------------------------------------------------ contact sheet
+  function capSource(src, cap) {
+    if (Math.max(src.width, src.height) <= cap) return src;
+    const c = document.createElement("canvas");
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), 0, 0);
+    return imageToSource(c, src.width, src.height, "sheet", cap);
+  }
+  function sheetItems(kind) {
+    if (kind === "hardware") return [["", "free palette (current settings)"]].concat(Object.entries(DATA.hardware).map(([k, m]) => [k, m.title]));
+    if (kind === "presets") return Object.entries(DATA.presets).map(([k, p]) => [k, p.description]);
+    return Object.entries(DATA.dithers).map(([k, d]) => [k, d]);
+  }
+  function sheetParams(kind, key) {
+    if (kind === "presets") {
+      const p = E.presetParams(key);
+      return Object.assign(p, { pixelSize: Math.min(p.pixelSize || 96, 128), upscale: 1, scale: 1, curvature: 0 });
+    }
+    const p = params();
+    Object.assign(p, { upscale: 1, scale: 1, grid: false, stability: 0 });
+    if (kind === "hardware") {
+      p.hardware = key || null;
+      p.pixelSize = key ? Math.min(160, Math.max(...DATA.hardware[key].native)) : Math.min(state.pixelSize, 128);
+    } else {
+      p.dither = key;
+      p.pixelSize = Math.min(state.pixelSize, 128);
+    }
+    return p;
+  }
+  async function renderSheet() {
+    const token = ++sheetToken;
+    if (!source) return;
+    const small = capSource(source, 400);
+    els.sheetGrid.textContent = "";
+    const tiles = sheetItems(sheetKind).map(([key, label]) => {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "tile";
+      tile.dataset.key = key;
+      tile.innerHTML = "<canvas></canvas><strong></strong><small></small>";
+      tile.querySelector("strong").textContent = key || "free";
+      tile.querySelector("small").textContent = label;
+      els.sheetGrid.append(tile);
+      return tile;
+    });
+    for (const tile of tiles) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (token !== sheetToken) return;
+      try {
+        const res = E.render(sheetParams(sheetKind, tile.dataset.key), small);
+        const c = tile.querySelector("canvas");
+        c.width = res.image.width;
+        c.height = res.image.height;
+        c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(res.image.data.buffer || res.image.data), c.width, c.height), 0, 0);
+        const dith = sheetKind !== "dithers" && res.stats.dither && res.stats.dither !== "auto" ? ` · ${res.stats.dither}` : "";
+        tile.querySelector("small").textContent += ` · ${res.stats.colorsUsed} colours${dith} · ${res.stats.ms} ms`;
+      } catch (err) {
+        tile.querySelector("small").textContent = "failed: " + err.message;
+      }
+    }
+  }
+  function setSheet(on) {
+    document.body.classList.toggle("sheet-open", on);
+    els.sheet.hidden = !on;
+    els.sheetBtn.setAttribute("aria-pressed", String(on));
+    if (on) renderSheet();
+    else sheetToken++;
+  }
+  function applySheetChoice(key) {
+    if (sheetKind === "presets") applyPreset(key);
+    else {
+      if (sheetKind === "hardware") {
+        state.hardware = key;
+        if (key) state.pixelSize = Math.max(...DATA.hardware[key].native);
+      } else state.dither = key;
+      activePreset = null;
+      syncUI();
+      schedule(0);
+    }
+    setSheet(false);
+  }
+
   function camLoop() {
     if (!camStream) return;
     const v = els.video;
@@ -442,10 +643,11 @@
       source = { width: frame.width, height: frame.height, data: frame.data };
       const id = ++jobId;
       pendingId = id;
-      if (worker) worker.postMessage({ type: "frame", id, params: params(), image: { width: frame.width, height: frame.height, data: frame.data } });
+      const fp = framedParams();
+      if (worker) worker.postMessage({ type: "frame", id, params: fp, image: { width: frame.width, height: frame.height, data: frame.data } });
       else {
         try {
-          handleResult(Object.assign({ id }, E.render(params(), source)));
+          handleResult(Object.assign({ id }, E.render(fp, source)));
         } catch (err) {
           handleError(id, err);
         }
@@ -477,6 +679,7 @@
     } else if (kind === "gpl") {
       download(new Blob([E.toGPL(pal, base)], { type: "text/plain" }), base + ".gpl");
     } else if (kind === "gif") {
+      if (animation) return exportAnimation(base);
       const frame = gifFrame(last);
       if (!frame) return toast("GIF needs 256 colours or fewer");
       const bytes = PixelateGIF.encodeGIF({ width: frame.w, height: frame.h, palette: frame.palette, frames: [{ indices: frame.indices, delay: 100 }] });
@@ -686,6 +889,19 @@
     els.file.addEventListener("change", () => els.file.files[0] && loadFile(els.file.files[0]));
     els.webcam.addEventListener("click", toggleWebcam);
     els.record.addEventListener("click", toggleRecording);
+    els.play.addEventListener("click", togglePlayback);
+    els.sheetBtn.addEventListener("click", () => setSheet(els.sheet.hidden));
+    els.sheet.addEventListener("click", (e) => {
+      const seg = e.target.closest("[data-sheet]");
+      if (seg) {
+        sheetKind = seg.dataset.sheet;
+        $$("[data-sheet]").forEach((b) => b.setAttribute("aria-pressed", String(b === seg)));
+        renderSheet();
+        return;
+      }
+      const tile = e.target.closest(".tile");
+      if (tile) applySheetChoice(tile.dataset.key);
+    });
     els.share.addEventListener("click", () => {
       writeHash();
       copyText(location.href, "share link");
@@ -784,6 +1000,8 @@
         applyZoom();
       } else if (k === "d" || k === "D") exportAs("png");
       else if (k === "v" || k === "V") toggleRecording();
+      else if (k === "s" || k === "S") setSheet(els.sheet.hidden);
+      else if (k === "p" || k === "P") togglePlayback();
       else if (k === "r" || k === "R") {
         const names = Object.keys(DATA.presets).filter((n) => n !== activePreset);
         applyPreset(names[Math.floor(Math.random() * names.length)]);

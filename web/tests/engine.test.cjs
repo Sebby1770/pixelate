@@ -239,3 +239,17 @@ test("auto dither keeps the lowest eye-model error; mode downscale keeps flat co
     assert.deepEqual(flat.palette[flat.indices[y * 5 + x]], pal[(x + 5 * y) % 16]);
   }
 });
+
+test("temporal stability keeps last frame's colours unless clearly worse", () => {
+  const mk = (k) => rgbaImage(48, 32, (x, y) => [Math.min(255, x * 5 + k * 2), y * 8, 200 - x * 2]);
+  const p = { palette: "pico8", dither: "floyd", pixelSize: 48, upscale: 1 };
+  const a = E.render(p, mk(0));
+  const loose = E.render(p, mk(1));
+  const calm = E.render({ ...p, stability: 8, previousIndices: a.rawIndices }, mk(1));
+  const changed = (r) => r.indices.reduce((n, v, i) => n + (v !== a.indices[i] ? 1 : 0), 0);
+  assert.ok(changed(calm) < changed(loose) * 0.6, `${changed(calm)} vs ${changed(loose)}`);
+  const same = E.render({ ...p, stability: 50, previousIndices: a.rawIndices }, mk(0));
+  assert.deepEqual(Array.from(same.indices), Array.from(a.indices));
+  const bad = E.render({ ...p, stability: 8, previousIndices: new Int32Array(3) }, mk(1));
+  assert.deepEqual(Array.from(bad.indices), Array.from(loose.indices));
+});

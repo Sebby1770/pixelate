@@ -7,7 +7,7 @@
 ██╔═══╝ ██║ ██╔██╗ ██╔══╝  ██║     ██╔══██║   ██║   ██╔══╝
 ██║     ██║██╔╝ ██╗███████╗███████╗██║  ██║   ██║   ███████╗
 ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝
-        retro pixel art from any image  ·  v3.1.0
+        retro pixel art from any image  ·  v3.2.0
 ```
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9--3.14-blue.svg)](https://www.python.org/downloads/)
@@ -46,6 +46,13 @@
 ![dither compare](assets/compare_dithers.png)
 
 ---
+
+## What's new in 3.2
+
+- **`--stable` (temporal stability)** — dithered GIFs and video no longer "boil": each pixel keeps last frame's colour unless the new choice is more than N ΔE closer to the source. `pixelate convert walk.gif --dither floyd --stable 6` cuts frame-to-frame pixel changes by well over half on slow pans.
+- **Studio: animated GIF / WebP in, animated GIF out** — drop an animation, play it (`P`) through any look, and export every frame as a palette-locked GIF (uses the browser's ImageDecoder; Chrome, Edge, Safari 17+).
+- **Studio: contact sheet** (`S`) — your image rendered through every hardware mode, preset or dither in a grid; click a tile to use it.
+- **Studio: video stability slider** — the same `--stable` logic for webcam and animation playback.
 
 ## What's new in 3.1
 
@@ -242,6 +249,7 @@ pixelate convert IMAGE [OPTIONS]
       --hardware        zx | c64 | c64-multi | msx | nes | gbc | megadrive | snes | amiga-ham
       --preset NAME     --presets-file FILE.json
       --outline N       --outline-color HEX     --cleanup N     --grid
+      --stable ΔE       animations: keep last frame's colour unless the new one is ΔE better
       --crt  --phosphor  --scanlines  --chromatic N  --color-bleed F  --curvature F
       --report          color usage table (+ clash summary in hardware modes)
   -o, --output          .png .gif .webp .svg .json .h .c  (JPEG becomes PNG)
