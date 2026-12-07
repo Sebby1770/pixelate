@@ -1256,8 +1256,34 @@
     for (i = 0; i < idx.length; i++) used.add(idx[i]);
     return {
       image: out, indices: idx, rawIndices: rawIndices, palette: pal, logicalWidth: tw, logicalHeight: th, alpha: artAlpha,
-      stats: { ms: Date.now() - t0, colorsUsed: used.size, paletteSize: pal.length, clash: report, dither: chosenDither },
+      stats: { ms: Date.now() - t0, colorsUsed: used.size, paletteSize: pal.length, clash: report, dither: chosenDither, tiles: countTiles(idx, tw, th, 8) },
     };
+  }
+
+  // Unique tiles (flip-aware), like pixelate.tiles.build_tileset — a homebrew budget check.
+  function countTiles(idx, w, h, size) {
+    size = size || 8;
+    var seen = new Set(), unique = 0, n = size * size;
+    for (var r = 0; r < Math.ceil(h / size); r++)
+      for (var c = 0; c < Math.ceil(w / size); c++) {
+        var a = new Array(n), hf = new Array(n), vf = new Array(n), bf = new Array(n);
+        for (var y = 0; y < size; y++)
+          for (var x = 0; x < size; x++) {
+            var yy = r * size + y, xx = c * size + x;
+            a[y * size + x] = yy < h && xx < w ? idx[yy * w + xx] : -1;
+          }
+        var key = a.join(",");
+        if (seen.has(key)) continue;
+        unique++;
+        for (y = 0; y < size; y++)
+          for (x = 0; x < size; x++) {
+            hf[y * size + x] = a[y * size + (size - 1 - x)];
+            vf[y * size + x] = a[(size - 1 - y) * size + x];
+            bf[y * size + x] = a[(size - 1 - y) * size + (size - 1 - x)];
+          }
+        seen.add(key); seen.add(hf.join(",")); seen.add(vf.join(",")); seen.add(bf.join(","));
+      }
+    return unique;
   }
 
   // -------------------------------------------------------------- exports
@@ -1314,6 +1340,7 @@
     threshold: threshold,
     ditherIndices: ditherIndices,
     perceivedError: perceivedError,
+    countTiles: countTiles,
     autoDither: autoDither,
     extractPalette: extractPalette,
     applyHardware: applyHardware,

@@ -253,3 +253,18 @@ test("temporal stability keeps last frame's colours unless clearly worse", () =>
   const bad = E.render({ ...p, stability: 8, previousIndices: new Int32Array(3) }, mk(1));
   assert.deepEqual(Array.from(bad.indices), Array.from(loose.indices));
 });
+
+test("countTiles is flip-aware like pixelate.tiles", () => {
+  let s = 9;
+  const rnd = () => ((s = (s * 1103515245 + 12345) >>> 0) >>> 16) % 4;
+  const tile = () => Array.from({ length: 64 }, rnd);
+  const [a, b, c] = [tile(), tile(), tile()];
+  const flipH = (t) => t.map((_, i) => t[Math.floor(i / 8) * 8 + (7 - (i % 8))]);
+  const flipV = (t) => t.map((_, i) => t[(7 - Math.floor(i / 8)) * 8 + (i % 8)]);
+  const layout = [[a, b, flipH(a), c], [flipV(c), a, flipV(flipH(b)), a]];
+  const w = 32, h = 16, idx = new Int32Array(w * h);
+  layout.forEach((row, r) => row.forEach((t, cc) => t.forEach((v, i) => { idx[(r * 8 + Math.floor(i / 8)) * w + cc * 8 + (i % 8)] = v; })));
+  assert.equal(E.countTiles(idx, w, h, 8), 3);
+  const res = E.render({ palette: "gameboy", dither: "none", pixelSize: 32, upscale: 1 }, rgbaImage(32, 16, () => [10, 200, 30]));
+  assert.equal(res.stats.tiles, 1);
+});

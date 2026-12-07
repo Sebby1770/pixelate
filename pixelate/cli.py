@@ -1388,3 +1388,118 @@ def unscale_cmd(input_path: Path, output_path: Optional[Path], scale: Optional[i
         f"confidence {det['confidence']:.0%}"
     )
     console.print(f"[bold green]✓[/bold green] {src_size[0]}×{src_size[1]} → {restored.width}×{restored.height}: [cyan]{output_path}[/cyan]")
+
+
+def _parse_tile(value: str) -> tuple:
+    parts = value.lower().replace("×", "x").split("x")
+    try:
+        w = int(parts[0])
+        h = int(parts[1]) if len(parts) > 1 else w
+    except (ValueError, IndexError) as exc:
+        raise click.BadParameter("use N or WxH, e.g. 8 or 8x16", param_hint="--tile") from exc
+    if not (1 <= w <= 64 and 1 <= h <= 64):
+        raise click.BadParameter("tile sides must be 1-64", param_hint="--tile")
+    return (w, h)
+
+
+@cli.command("tiles")
+@click.argument("input_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("-o", "--output", "output_path", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Tileset PNG (default: <input>_tiles.png).")
+@click.option("--tile", "tile_spec", default="8", show_default=True, help="Tile size: N or WxH (8, 16, 8x16).")
+@click.option("--no-flips", is_flag=True, help="Treat mirrored tiles as different tiles.")
+@click.option("--max-tiles", type=click.IntRange(1, 65536), default=None, help="Fold similar tiles until the bank fits.")
+@click.option("--map", "map_path", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Tile map: .json, .csv (Tiled) or .h/.c.")
+@click.option("--chr", "chr_path", type=click.Path(dir_okay=False, path_type=Path), default=None, help="NES CHR tile data (<= 4 colours).")
+@click.option("--2bpp", "gb_path", type=click.Path(dir_okay=False, path_type=Path), default=None, help="Game Boy 2bpp tile data (<= 4 colours).")
+@click.option("--preview", "preview_path", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save the image rebuilt from tiles (shows --max-tiles merges).")
+@click.option("--no-convert", is_flag=True, help="Use the image's own colours (already pixel art); skip pixelating.")
+@_common_convert_options
+def tiles_cmd(input_path: Path, output_path: Optional[Path], tile_spec: str, no_flips: bool, max_tiles: Optional[int],
+              map_path: Optional[Path], chr_path: Optional[Path], gb_path: Optional[Path], preview_path: Optional[Path],
+              no_convert: bool, **opts) -> None:
+    """Build a deduplicated tileset + tile map (and NES / Game Boy tile data) from IMAGE."""
+    import numpy as np
+
+    from pixelate.core import INDICES_INFO_KEY, collect_working_colors, image_to_indexed
+    from pixelate.tiles import build_tileset, gb_2bpp, nes_chr, tilemap_c, tilemap_csv, tilemap_json
+
+    tile = _parse_tile(tile_spec)
+    if no_convert:
+        with Image.open(input_path) as src:
+            rgb = src.convert("RGB")
+        palette = collect_working_colors([rgb])
+        indices = np.asarray(image_to_indexed(rgb, palette), dtype=np.int64)
+    else:
+        _validate_palette_name(opts["palette"], opts["palette_file"])
+        kwargs = _convert_kwargs(
+            opts["palette"], opts["palette_file"], opts["pixel_size"], opts["dither"], 1, opts["saturation"],
+            False, False, opts["colors"], opts["extract_method"], 1, opts["edges"], opts["invert"], opts["contrast"],
+            opts["colorspace"], opts["serpentine"], False, opts["posterize"], opts["bayer_size"], opts["seed"],
+            downscale=opts["downscale"],
+        )
+        result = pixelate_image(input_path, **kwargs)
+        palette = result.info[PALETTE_INFO_KEY]
+        indices = result.info[INDICES_INFO_KEY]
+    ts = build_tileset(indices, palette, tile=tile, flips=not no_flips, max_tiles=max_tiles)
+    if output_path is None:
+        output_path = input_path.with_name(f"{input_path.stem}_tiles.png")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ts.sheet().save(output_path)
+    written = [str(output_path)]
+    if map_path is not None:
+        suffix = map_path.suffix.lower()
+        text = tilemap_json(ts) if suffix == ".json" else tilemap_csv(ts) if suffix == ".csv" else tilemap_c(ts, map_path.stem) if suffix in (".h", ".c") else None
+        if text is None:
+            raise click.ClickException("--map must end in .json, .csv, .h or .c")
+        map_path.parent.mkdir(parents=True, exist_ok=True)
+        map_path.write_text(text, encoding="utf-8")
+        written.append(str(map_path))
+    for path, fn in ((chr_path, nes_chr), (gb_path, gb_2bpp)):
+        if path is None:
+            continue
+        try:
+            data = fn(ts)
+        except ValueError as exc:
+            raise click.ClickException(f"{path.name}: {exc} — try --palette gameboy or --colors 4") from exc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        written.append(f"{path} ({len(data)} bytes)")
+    if preview_path is not None:
+        save_image(ts.render(), preview_path)
+        written.append(str(preview_path))
+    cells = int(ts.tilemap.size)
+    console.print(
+        f"[cyan]Tiles:[/cyan] {len(ts.tiles)} unique of {cells} cells ({tile[0]}×{tile[1]}"
+        f"{'' if no_flips else ', flips merged'}) · {len(ts.palette)} colours"
+        + (f" · {ts.merged} folded by --max-tiles" if ts.merged else "")
+    )
+    fits = ", ".join(f"{'✓' if ok else '✗'} {name}" for name, ok in ts.limits().items())
+    console.print(f"[cyan]Fits:[/cyan]  {fits}")
+    for item in written:
+        console.print(f"[bold green]✓[/bold green] {item}")
+
+
+@cli.command("frames")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("-o", "--output", "output_path", type=click.Path(dir_okay=False, path_type=Path), required=True,
+              help="Animated GIF to write.")
+@click.option("--fps", type=click.FloatRange(0.5, 60.0), default=10.0, show_default=True)
+@_common_convert_options
+def frames_cmd(paths, output_path: Path, fps: float, **opts) -> None:
+    """Pixelate a sequence of frames (files or a folder, sorted by name) into an animated GIF."""
+    files = collect_images(list(paths))
+    if len(files) < 2:
+        raise click.ClickException("Need at least 2 frames.")
+    _validate_palette_name(opts["palette"], opts["palette_file"])
+    kwargs = _convert_kwargs(
+        opts["palette"], opts["palette_file"], opts["pixel_size"], opts["dither"], opts["upscale"], opts["saturation"],
+        opts["crt"], opts["scanlines"], opts["colors"], opts["extract_method"], opts["scale"], opts["edges"],
+        opts["invert"], opts["contrast"], opts["colorspace"], opts["serpentine"], opts["phosphor"], opts["posterize"],
+        opts["bayer_size"], opts["seed"], downscale=opts["downscale"],
+    )
+    first = pixelate_animation([str(f) for f in files], output=output_path, frame_duration=round(1000 / fps), **kwargs)
+    assert isinstance(first, Image.Image)
+    console.print(f"[bold green]✓[/bold green] {len(files)} frames @ {fps:g} fps → [cyan]{output_path}[/cyan] [dim]({first.size[0]}×{first.size[1]})[/dim]")

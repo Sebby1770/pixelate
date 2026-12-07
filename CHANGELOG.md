@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.3.0] — 2026-12-07
+
+### Added
+
+- **Tilesets** (`pixelate/tiles.py`, `pixelate tiles`) — `build_tileset()` splits an index map into tiles, deduplicates them with horizontal / vertical / both flips (flip flags in the map), pads ragged edges with the dominant colour, and `reduce_tiles()` / `--max-tiles` folds the least-used tiles into their nearest kept tile (CIELAB, flip-aware, flip bits composed). Exports: tileset sheet PNG, tile map JSON (`pixelate-tilemap` v1), Tiled CSV (flip bits in the gid), C header, Game Boy 2bpp (colour 0 = lightest) and NES CHR; budget check against NES / GB / GBC / SNES-MD limits; `--preview` rebuilds the image from tiles.
+- **Frame sequences** — `pixelate_animation()` accepts a list of paths / images with `frame_duration`; `pixelate frames PATH... -o anim.gif --fps N`.
+- **Studio** — unique-tile count (flip-aware) in the status bar, flagged past 256; `countTiles()` in the JS engine.
+
 ## [3.2.0] — 2026-12-06
 
 ### Added
