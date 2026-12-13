@@ -132,8 +132,9 @@ def rank(
     here so every combination is compared against the untouched source).
     """
     from pixelate.core import PALETTE_INFO_KEY, _resize_keep_aspect, pixelate_image
+    from pixelate.native import open_image
 
-    img = Image.open(src) if isinstance(src, (str, Path)) else src
+    img = open_image(src) if isinstance(src, (str, Path)) else src
     img = img.convert("RGB")
     kwargs.setdefault("saturation", 1.0)
     rows: List[Dict[str, object]] = []

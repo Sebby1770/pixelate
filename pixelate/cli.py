@@ -22,6 +22,7 @@ from pixelate.core import (
     color_usage_report,
     compare_palettes,
     extract_palette,
+    get_image_size,
     make_spritesheet,
     pixelate_image,
     resolve_palette,
@@ -30,6 +31,7 @@ from pixelate.core import (
 from pixelate.dithering import DITHER_ALGORITHMS, DITHER_DESCRIPTIONS
 from pixelate.export import swatch_sheet
 from pixelate.hardware import HARDWARE_MODES, get_hardware_mode
+from pixelate.native import NATIVE_SCREENS, fit_long_side, native_kind, open_image
 from pixelate.palette_io import load_palette_file, register_palette, save_gpl, save_hex
 from pixelate.palettes import PALETTES, get_palette, list_palettes
 from pixelate.presets import PRESETS, get_preset, load_presets_file
@@ -520,7 +522,8 @@ def cli(ctx: click.Context) -> None:
     "-o", "--output", "output_path",
     type=click.Path(dir_okay=False, path_type=Path),
     default=None,
-    help="Output file path. Default: <input>_pixel.png (or .gif for animation).",
+    help="Output file path. Default: <input>_pixel.png (or .gif for animation). Native retro "
+    "formats: .aseprite (animations too), .scr (ZX Spectrum), .kla (C64 Koala), .p8 (PICO-8), .iff (Amiga, HAM6).",
 )
 @_common_convert_options
 def convert_cmd(
@@ -581,6 +584,13 @@ def convert_cmd(
         colorspace, serpentine, phosphor, posterize, bayer_size, seed,
         downscale=downscale,
     )
+    screen = NATIVE_SCREENS.get(native_kind(output_path) or "")
+    if screen and click.get_current_context().get_parameter_source("pixel_size") in (
+        ParameterSource.DEFAULT, ParameterSource.DEFAULT_MAP,
+    ):
+        # fixed-screen formats (.scr / .kla / .p8): fit the machine's screen
+        kwargs["pixel_size"] = fit_long_side(get_image_size(input_path), screen)
+        pixel_size = int(kwargs["pixel_size"])
 
     info_panel(
         "[bold]Converting[/bold]",
@@ -895,13 +905,13 @@ def sheet_cmd(
         transient=True,
     ) as progress:
         task = progress.add_task("[green]Building sheet...", total=len(files))
-        from PIL import Image, ImageOps
+        from PIL import ImageOps
 
         for src in files:
             if convert:
                 tile = pixelate_image(src, **kwargs)
             else:
-                tile = ImageOps.exif_transpose(Image.open(src))
+                tile = ImageOps.exif_transpose(open_image(src))
             tiles.append(tile)
             progress.advance(task)
 
@@ -1375,7 +1385,7 @@ def unscale_cmd(input_path: Path, output_path: Optional[Path], scale: Optional[i
     """Detect the pixel grid of upscaled pixel art and restore its true resolution."""
     from pixelate.unscale import unscale
 
-    with Image.open(input_path) as src:
+    with open_image(input_path) as src:
         restored, det = unscale(src, scale=scale, method=method)
         src_size = src.size
     if upscale > 1:
@@ -1428,7 +1438,7 @@ def tiles_cmd(input_path: Path, output_path: Optional[Path], tile_spec: str, no_
 
     tile = _parse_tile(tile_spec)
     if no_convert:
-        with Image.open(input_path) as src:
+        with open_image(input_path) as src:
             rgb = src.convert("RGB")
         palette = collect_working_colors([rgb])
         indices = np.asarray(image_to_indexed(rgb, palette), dtype=np.int64)
