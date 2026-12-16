@@ -1,5 +1,5 @@
 /* PIXELATE Studio — UI controller. Engine: engine.js (worker when possible). */
-/* global PixelateEngine, PIXELATE_DATA */
+/* global PixelateEngine, PIXELATE_DATA, PixelateNative, PixelateGIF */
 (function () {
   "use strict";
 
@@ -55,6 +55,13 @@
     reset: $("#reset"),
     video: $("#video"),
     version: $("#version"),
+    editBtn: $("#editBtn"),
+    editbar: $("#editbar"),
+    editPalette: $("#editPalette"),
+    inkSwatch: $("#inkSwatch"),
+    undoBtn: $("#undoBtn"),
+    redoBtn: $("#redoBtn"),
+    lockNote: $("#lockNote"),
   };
 
   let state = Object.assign({}, WEB_DEFAULTS);
@@ -77,6 +84,8 @@
   let sheetKind = "hardware";
   let sheetToken = 0;
   let recording = null; // { frames: [{indices, palette, w, h, t}], start }
+  let edit = null; // pixel editor: { idx, w, h, pal, alpha, color, tool, undo, redo, dirty, conv, state, stats }
+  let editRaf = 0;
 
   // ------------------------------------------------------------ populate
   function populate() {
@@ -189,6 +198,22 @@
   }
   function schedule(delay = 90) {
     clearTimeout(renderTimer);
+    if (edit) {
+      if (convKey() === edit.conv) {
+        writeHash();
+        return requestEditRefresh(); // effects / upscale only: keep the edits
+      }
+      if (edit.dirty && !confirm("Discard your pixel edits? Changing conversion settings starts again from the image.")) {
+        Object.keys(edit.state).forEach((k) => {
+          if (!POST_KEYS.has(k)) state[k] = edit.state[k];
+        });
+        syncUI();
+        lockControls(true);
+        writeHash();
+        return requestEditRefresh();
+      }
+      endEdit();
+    }
     renderTimer = setTimeout(renderNow, delay);
     writeHash();
   }
@@ -226,7 +251,7 @@
     els.out.height = img.height;
     const ctx = els.out.getContext("2d");
     ctx.putImageData(new ImageData(new Uint8ClampedArray(img.data.buffer || img.data), img.width, img.height), 0, 0);
-    drawBefore();
+    if (!res.fromEdit || els.before.width !== img.width || els.before.height !== img.height) drawBefore();
     applyZoom();
     renderSwatches(res);
     const s = res.stats;
@@ -239,6 +264,7 @@
       else if (c.subPalettes != null) text += ` · ${c.mode}: ${c.subPalettes} sub-palettes over ${c.cells} tiles`;
       else text += ` · ${c.mode}: ${c.cells} cells, ${c.distinctCellSets} cell sets`;
     }
+    if (edit) text = (edit.dirty ? "✎ edited" : "✎ editing") + clashNote() + " · " + text;
     if (camStream) text = "● live · " + text;
     if (recording && camStream) {
       captureFrame(res);
@@ -345,12 +371,14 @@
     return { width: cw, height: ch, data: id.data, name };
   }
   function setSource(src) {
+    if (edit) endEdit();
     source = { width: src.width, height: src.height, data: src.data };
     sourceName = (src.name || "pixelate").replace(/\.[^.]+$/, "");
     if (worker) worker.postMessage({ type: "source", image: { width: source.width, height: source.height, data: source.data } });
     schedule(0);
   }
   function loadFile(file) {
+    if (!confirmDiscard()) return;
     if (!file || !/^image\//.test(file.type)) {
       toast("That file is not an image");
       return;
@@ -431,6 +459,7 @@
   // ------------------------------------------------------------- webcam
   async function toggleWebcam() {
     if (camStream) return stopWebcam();
+    if (!confirmDiscard()) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       toast("Webcam is not available in this browser");
       return;
@@ -495,6 +524,7 @@
   }
   function togglePlayback() {
     if (!animation) return;
+    if (!confirmDiscard()) return;
     if (animTimer) return stopPlayback();
     els.play.setAttribute("aria-pressed", "true");
     els.play.textContent = "❚❚ Pause";
@@ -687,6 +717,67 @@
       download(new Blob([bytes], { type: "image/gif" }), base + ".gif");
     } else if (kind === "hex") {
       download(new Blob([E.toHEX(pal)], { type: "text/plain" }), base + ".hex");
+    } else if (kind === "aseprite") {
+      if (animation && !edit) return exportAnimationAseprite(base);
+      const masks = last.alpha ? [alphaMask(last.alpha)] : null;
+      PixelateNative.toAseprite([last.indices], last.logicalWidth, last.logicalHeight, pal, [100], masks)
+        .then((bytes) => {
+          download(new Blob([bytes], { type: "application/octet-stream" }), base + ".aseprite");
+          toast("Saved an indexed Aseprite sprite");
+        })
+        .catch((err) => toast(err.message));
+    } else if (kind === "scr" || kind === "kla" || kind === "p8") {
+      const write = { scr: PixelateNative.toZxScr, kla: PixelateNative.toKoala, p8: PixelateNative.toPico8 }[kind];
+      try {
+        const out = write(last.indices, last.logicalWidth, last.logicalHeight, pal, sourceName);
+        download(new Blob([out], { type: kind === "p8" ? "text/plain" : "application/octet-stream" }), base + "." + kind);
+        toast({
+          scr: "Saved a ZX Spectrum screen — load it in any Spectrum emulator",
+          kla: "Saved a Koala Painter picture — open it in a C64 emulator",
+          p8: "Saved a PICO-8 cart — run it with `load` in PICO-8",
+        }[kind]);
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  }
+  function alphaMask(alpha) {
+    return Uint8Array.from(alpha, (a) => (a < 128 ? 1 : 0));
+  }
+  async function exportAnimationAseprite(base) {
+    const anim = animation;
+    const p0 = params();
+    const pal = [], seen = new Map(), frames = [], masks = [];
+    let prev = null, w = 0, h = 0;
+    for (let i = 0; i < anim.frames.length; i++) {
+      const p = Object.assign({}, p0);
+      if (p.stability && prev) p.previousIndices = prev;
+      const res = E.render(p, anim.frames[i]);
+      prev = res.rawIndices;
+      const remap = res.palette.map((c) => {
+        const k = (c[0] << 16) | (c[1] << 8) | c[2];
+        if (!seen.has(k)) {
+          seen.set(k, pal.length);
+          pal.push([c[0], c[1], c[2]]);
+        }
+        return seen.get(k);
+      });
+      frames.push(Int32Array.from(res.indices, (v) => remap[v]));
+      masks.push(res.alpha ? alphaMask(res.alpha) : null);
+      w = res.logicalWidth;
+      h = res.logicalHeight;
+      if (i % 3 === 0) {
+        els.status.textContent = `Rendering frame ${i + 1} / ${anim.frames.length}…`;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    try {
+      const bytes = await PixelateNative.toAseprite(frames, w, h, pal, anim.delays, masks.some(Boolean) ? masks : null);
+      download(new Blob([bytes], { type: "application/octet-stream" }), base + ".aseprite");
+      toast(`Saved a ${frames.length}-frame Aseprite sprite`);
+      els.status.textContent = `Exported ${frames.length} frames`;
+    } catch (err) {
+      toast(err.message);
     }
   }
 
@@ -847,6 +938,290 @@
     }
   }
 
+  // -------------------------------------------------------- pixel editor
+  // Edits the logical index map in place (always palette-locked), so every
+  // export — PNG, GIF, SVG, JSON, Aseprite, .scr, .kla, .p8 — carries them.
+  // Conversion settings lock while editing; effects re-run via E.finish().
+  const POST_KEYS = new Set(["upscale", "upscaler", "grid", "crt", "scanlines", "phosphor", "chromatic", "colorBleed", "curvature", "scale", "stable"]);
+  const MAX_UNDO = 100;
+  let stroke = null;
+
+  function convKey() {
+    const p = params();
+    POST_KEYS.forEach((k) => delete p[k]);
+    return JSON.stringify(p);
+  }
+  function confirmDiscard() {
+    if (!edit) return true;
+    if (edit.dirty && !confirm("Discard your pixel edits? (Export first to keep them.)")) return false;
+    endEdit();
+    return true;
+  }
+  function toggleEdit() {
+    if (edit) {
+      if (!confirmDiscard()) return;
+      return schedule(0);
+    }
+    if (!last) return;
+    if (camStream || animTimer) return toast("Pause the webcam or animation to edit pixels");
+    const counts = new Map();
+    for (const v of last.indices) counts.set(v, (counts.get(v) || 0) + 1);
+    let color = 0, best = -1;
+    counts.forEach((n, k) => {
+      if (n > best) {
+        best = n;
+        color = k;
+      }
+    });
+    edit = {
+      idx: Int32Array.from(last.indices), w: last.logicalWidth, h: last.logicalHeight,
+      pal: last.palette.map((c) => [c[0], c[1], c[2]]), alpha: last.alpha ? Uint8Array.from(last.alpha) : null,
+      stats: last.stats, conv: convKey(), state: Object.assign({}, state),
+      color, tool: "pencil", undo: [], redo: [], dirty: false, counts,
+    };
+    if (zoom === "fit" && Math.max(edit.w, edit.h) <= 160) {
+      zoom = "8";
+      applyZoom();
+    }
+    updateEditUI();
+    requestEditRefresh();
+    toast("Pixel editor: draw on the image · B pencil · F fill · I pick · X erase · Ctrl/⌘ Z undo");
+  }
+  function endEdit() {
+    edit = null;
+    stroke = null;
+    updateEditUI();
+  }
+  function lockControls(on) {
+    $$(".rail [data-key], .rail select, .rail textarea, #outlineColor, #outlineCustom, #presets button").forEach((el) => {
+      if (!POST_KEYS.has(el.dataset.key)) el.disabled = on;
+    });
+    if (!on) syncUI(); // restores the palette select's own disabled rule
+  }
+  function updateEditUI() {
+    const on = !!edit;
+    els.editBtn.setAttribute("aria-pressed", String(on));
+    els.editBtn.textContent = on ? "✕ Exit editor" : "✎ Edit pixels";
+    els.editbar.hidden = !on;
+    els.lockNote.hidden = !on;
+    els.viewport.classList.toggle("editing", on);
+    lockControls(on);
+    if (!on) return;
+    $$("[data-tool]", els.editbar).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === edit.tool)));
+    const c = edit.pal[edit.color] || [0, 0, 0];
+    els.inkSwatch.style.background = E.rgbToHex(c);
+    els.inkSwatch.title = "Current colour " + E.rgbToHex(c);
+    els.undoBtn.disabled = !edit.undo.length;
+    els.redoBtn.disabled = !edit.redo.length;
+    renderEditPalette();
+  }
+  function renderEditPalette() {
+    let order = edit.pal.map((_, i) => i);
+    if (order.length > 64) {
+      // huge generated palettes (HAM): the 64 most used, plus the current colour
+      order = order.sort((a, b) => (edit.counts.get(b) || 0) - (edit.counts.get(a) || 0)).slice(0, 64);
+      if (!order.includes(edit.color)) order.push(edit.color);
+      order.sort((a, b) => a - b);
+    }
+    const key = order.join(",") + "|" + edit.color;
+    if (els.editPalette.dataset.key === key) return;
+    els.editPalette.dataset.key = key;
+    els.editPalette.textContent = "";
+    order.forEach((i) => {
+      const hex = E.rgbToHex(edit.pal[i]);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.style.background = hex;
+      b.dataset.index = String(i);
+      b.title = hex;
+      b.setAttribute("aria-label", "Paint with " + hex);
+      b.setAttribute("aria-pressed", String(i === edit.color));
+      els.editPalette.append(b);
+    });
+  }
+  function setTool(tool) {
+    if (!edit) return;
+    edit.tool = tool;
+    updateEditUI();
+  }
+  function snapshot() {
+    return { idx: Int32Array.from(edit.idx), alpha: edit.alpha ? Uint8Array.from(edit.alpha) : null };
+  }
+  function restore(snap) {
+    edit.idx = snap.idx;
+    edit.alpha = snap.alpha;
+  }
+  function undo() {
+    if (!edit || !edit.undo.length) return;
+    edit.redo.push(snapshot());
+    restore(edit.undo.pop());
+    edit.dirty = edit.undo.length > 0;
+    afterEdit();
+  }
+  function redo() {
+    if (!edit || !edit.redo.length) return;
+    edit.undo.push(snapshot());
+    restore(edit.redo.pop());
+    edit.dirty = true;
+    afterEdit();
+  }
+  function afterEdit() {
+    edit.counts = new Map();
+    for (const v of edit.idx) edit.counts.set(v, (edit.counts.get(v) || 0) + 1);
+    updateEditUI();
+    requestEditRefresh();
+  }
+  function requestEditRefresh() {
+    if (!editRaf) editRaf = requestAnimationFrame(refreshEdit);
+  }
+  function refreshEdit() {
+    editRaf = 0;
+    if (!edit) return;
+    const t0 = performance.now();
+    const image = E.finish(edit.idx, edit.w, edit.h, edit.pal, edit.alpha, params());
+    const used = new Set(edit.idx);
+    pendingId = ++jobId; // any in-flight worker render is now stale
+    handleResult({
+      id: pendingId, fromEdit: true, image, indices: edit.idx, rawIndices: edit.idx, palette: edit.pal,
+      alpha: edit.alpha, logicalWidth: edit.w, logicalHeight: edit.h,
+      stats: Object.assign({}, edit.stats, {
+        ms: Math.round(performance.now() - t0), colorsUsed: used.size, paletteSize: edit.pal.length,
+        tiles: E.countTiles(edit.idx, edit.w, edit.h, 8), dither: null,
+      }),
+    });
+  }
+  function clashNote() {
+    const m = state.hardware && DATA.hardware[state.hardware];
+    if (!edit || !edit.dirty || !m || m.kind !== "cells") return "";
+    const cw = m.cell[0] * m.pixelWidth, ch = m.cell[1], limit = m.perCell + m.shared;
+    let bad = 0;
+    for (let cy = 0; cy < edit.h; cy += ch) {
+      for (let cx = 0; cx < edit.w; cx += cw) {
+        const set = new Set();
+        for (let y = cy; y < Math.min(edit.h, cy + ch); y++) for (let x = cx; x < Math.min(edit.w, cx + cw); x++) set.add(edit.idx[y * edit.w + x]);
+        if (set.size > limit) bad++;
+      }
+    }
+    return bad ? ` · ⚠ ${bad} cell${bad > 1 ? "s" : ""} over ${m.title}'s ${limit}-colour limit` : ` · ${m.title} rules kept`;
+  }
+  function artPixel(e) {
+    const r = els.out.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * edit.w);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * edit.h);
+    return x >= 0 && y >= 0 && x < edit.w && y < edit.h ? [x, y] : null;
+  }
+  function pixelWidth() {
+    const m = state.hardware && DATA.hardware[state.hardware];
+    return m ? m.pixelWidth || 1 : 1; // C64 multicolor pixels are double-wide
+  }
+  function paint(x, y) {
+    const pw = pixelWidth();
+    const x0 = x - (x % pw);
+    let changed = false;
+    for (let k = 0; k < pw && x0 + k < edit.w; k++) {
+      const i = y * edit.w + x0 + k;
+      if (edit.tool === "erase") {
+        if (!edit.alpha) edit.alpha = new Uint8Array(edit.w * edit.h).fill(255);
+        if (edit.alpha[i] !== 0) {
+          edit.alpha[i] = 0;
+          changed = true;
+        }
+      } else {
+        if (edit.idx[i] !== edit.color) {
+          edit.idx[i] = edit.color;
+          changed = true;
+        }
+        if (edit.alpha && edit.alpha[i] < 128) {
+          edit.alpha[i] = 255;
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+  function line(x0, y0, x1, y1) {
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy, changed = false;
+    for (;;) {
+      changed = paint(x0, y0) || changed;
+      if (x0 === x1 && y0 === y1) return changed;
+      const e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x0 += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+  }
+  function flood(x, y) {
+    const w = edit.w, h = edit.h, start = y * w + x;
+    const visible = (i) => !edit.alpha || edit.alpha[i] >= 128;
+    const target = edit.idx[start], targetVis = visible(start);
+    const erase = edit.tool === "erase";
+    if (!erase && targetVis && target === edit.color) return false;
+    const seen = new Uint8Array(w * h), stack = [start];
+    seen[start] = 1;
+    while (stack.length) {
+      const i = stack.pop();
+      if (erase) {
+        if (!edit.alpha) edit.alpha = new Uint8Array(w * h).fill(255);
+        edit.alpha[i] = 0;
+      } else {
+        edit.idx[i] = edit.color;
+        if (edit.alpha) edit.alpha[i] = 255;
+      }
+      const px = i % w, py = (i / w) | 0;
+      const nbrs = [px > 0 ? i - 1 : -1, px < w - 1 ? i + 1 : -1, py > 0 ? i - w : -1, py < h - 1 ? i + w : -1];
+      for (const n of nbrs) {
+        if (n >= 0 && !seen[n] && visible(n) === targetVis && (!targetVis || edit.idx[n] === target)) {
+          seen[n] = 1;
+          stack.push(n);
+        }
+      }
+    }
+    return true;
+  }
+  function beginStroke(e) {
+    const at = artPixel(e);
+    if (!at) return false;
+    const [x, y] = at;
+    if (edit.tool === "pick" || e.altKey) {
+      if (!edit.alpha || edit.alpha[y * edit.w + x] >= 128) edit.color = edit.idx[y * edit.w + x];
+      if (edit.tool === "pick") edit.tool = "pencil";
+      updateEditUI();
+      return true;
+    }
+    const before = snapshot();
+    const changed = edit.tool === "fill" ? flood(x, y) : paint(x, y);
+    stroke = { before, changed, x, y };
+    if (edit.tool === "fill") endStroke();
+    else requestEditRefresh();
+    return true;
+  }
+  function moveStroke(e) {
+    if (!stroke) return;
+    const at = artPixel(e);
+    if (!at) return;
+    if (line(stroke.x, stroke.y, at[0], at[1])) stroke.changed = true;
+    stroke.x = at[0];
+    stroke.y = at[1];
+    requestEditRefresh();
+  }
+  function endStroke() {
+    if (!stroke) return;
+    if (stroke.changed) {
+      edit.undo.push(stroke.before);
+      if (edit.undo.length > MAX_UNDO) edit.undo.shift();
+      edit.redo = [];
+      edit.dirty = true;
+    }
+    stroke = null;
+    afterEdit();
+  }
+
   // -------------------------------------------------------------- wire
   function wire() {
     document.addEventListener("input", (e) => {
@@ -892,6 +1267,19 @@
     els.record.addEventListener("click", toggleRecording);
     els.play.addEventListener("click", togglePlayback);
     els.sheetBtn.addEventListener("click", () => setSheet(els.sheet.hidden));
+    els.editBtn.addEventListener("click", toggleEdit);
+    els.undoBtn.addEventListener("click", undo);
+    els.redoBtn.addEventListener("click", redo);
+    els.editbar.addEventListener("click", (e) => {
+      const tool = e.target.closest("[data-tool]");
+      if (tool) return setTool(tool.dataset.tool);
+      const sw = e.target.closest("[data-index]");
+      if (sw && edit) {
+        edit.color = Number(sw.dataset.index);
+        if (edit.tool === "pick" || edit.tool === "erase") edit.tool = "pencil";
+        updateEditUI();
+      }
+    });
     els.sheet.addEventListener("click", (e) => {
       const seg = e.target.closest("[data-sheet]");
       if (seg) {
@@ -946,6 +1334,11 @@
     let drag = null;
     els.viewport.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      if (edit && !comparing && beginStroke(e)) {
+        e.preventDefault();
+        if (stroke) els.viewport.setPointerCapture(e.pointerId);
+        return;
+      }
       if (comparing) {
         drag = { mode: "split" };
         moveSplit(e);
@@ -956,6 +1349,7 @@
       if (drag) els.viewport.setPointerCapture(e.pointerId);
     });
     els.viewport.addEventListener("pointermove", (e) => {
+      if (stroke) return moveStroke(e);
       if (!drag) return;
       if (drag.mode === "split") moveSplit(e);
       else {
@@ -964,6 +1358,7 @@
       }
     });
     const endDrag = () => {
+      endStroke();
       drag = null;
       els.viewport.classList.remove("dragging");
     };
@@ -986,10 +1381,20 @@
 
     // keyboard
     document.addEventListener("keydown", (e) => {
+      if (edit && (e.metaKey || e.ctrlKey) && !e.altKey && !e.target.closest("input, select, textarea, [contenteditable]")) {
+        const key = e.key.toLowerCase();
+        if (key === "z") (e.shiftKey ? redo : undo)();
+        else if (key === "y") redo();
+        else return;
+        return e.preventDefault();
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest("input, select, textarea, [contenteditable]") || els.helpDialog.open) return;
       const k = e.key;
-      if (k === "c" || k === "C") setCompare(!comparing);
+      const tools = { b: "pencil", f: "fill", i: "pick", x: "erase" };
+      if (edit && tools[k.toLowerCase()]) setTool(tools[k.toLowerCase()]);
+      else if (k === "e" || k === "E" || (k === "Escape" && edit)) toggleEdit();
+      else if (k === "c" || k === "C") setCompare(!comparing);
       else if (k === "g" || k === "G") {
         state.grid = !state.grid;
         syncUI();

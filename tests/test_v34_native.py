@@ -228,3 +228,17 @@ def test_cli_writes_aseprite_and_reads_it_back(photo, tmp_path):
     res = CliRunner().invoke(cli, ["convert", str(out), "--palette", "gameboy", "-o", str(png)])
     assert res.exit_code == 0, res.output
     assert png.exists()
+
+
+def test_web_native_fixtures_are_fresh():
+    """web/tests/native_fixtures.json must match pixelate.native (python tools/build_native_fixtures.py)."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("build_native_fixtures", root / "tools" / "build_native_fixtures.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    stored = json.loads((root / "web" / "tests" / "native_fixtures.json").read_text())
+    assert stored == json.loads(json.dumps(mod.build())), "run: python tools/build_native_fixtures.py"
