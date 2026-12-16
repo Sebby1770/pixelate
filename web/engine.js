@@ -1158,6 +1158,33 @@
     return pal.map(hexToRgb);
   }
 
+  /* Index map → final image: colours, upscale, grid and effects (the part of
+     render() after quantization; the Studio editor re-runs it after each edit). */
+  function finish(idx, tw, th, pal, artAlpha, o) {
+    var art = makeImage(tw, th), i, x, y;
+    for (i = 0; i < tw * th; i++) {
+      var c = pal[idx[i]];
+      art.data[i * 4] = c[0]; art.data[i * 4 + 1] = c[1]; art.data[i * 4 + 2] = c[2];
+      art.data[i * 4 + 3] = artAlpha ? artAlpha[i] : 255;
+    }
+    var up = Math.max(1, o.upscale | 0);
+    var out = upscaleImage(art, up, o.upscaler);
+    if (o.grid && up > 1) applyGrid(out, up);
+    if (o.crt) applyCrt(out);
+    if (+o.colorBleed) applyColorBleed(out, +o.colorBleed);
+    if (+o.chromatic) applyChromatic(out, o.chromatic | 0);
+    if (o.phosphor) applyPhosphor(out);
+    if (o.scanlines) applyScanlines(out);
+    if (+o.curvature) out = applyCurvature(out, +o.curvature);
+    if ((o.scale | 0) > 1) out = nearestScale(out, o.scale | 0);
+    if (artAlpha) {
+      for (y = 0; y < out.height; y++) for (x = 0; x < out.width; x++) {
+        out.data[(y * out.width + x) * 4 + 3] = artAlpha[Math.min(th - 1, Math.floor(y * th / out.height)) * tw + Math.min(tw - 1, Math.floor(x * tw / out.width))];
+      }
+    }
+    return out;
+  }
+
   function render(params, src) {
     var t0 = Date.now();
     var o = Object.assign(defaults(), params || {});
@@ -1231,27 +1258,7 @@
       idx = ol.indices; pal = ol.palette;
     }
 
-    var art = makeImage(tw, th);
-    for (i = 0; i < tw * th; i++) {
-      var c = pal[idx[i]];
-      art.data[i * 4] = c[0]; art.data[i * 4 + 1] = c[1]; art.data[i * 4 + 2] = c[2];
-      art.data[i * 4 + 3] = artAlpha ? artAlpha[i] : 255;
-    }
-    var up = Math.max(1, o.upscale | 0);
-    var out = upscaleImage(art, up, o.upscaler);
-    if (o.grid && up > 1) applyGrid(out, up);
-    if (o.crt) applyCrt(out);
-    if (+o.colorBleed) applyColorBleed(out, +o.colorBleed);
-    if (+o.chromatic) applyChromatic(out, o.chromatic | 0);
-    if (o.phosphor) applyPhosphor(out);
-    if (o.scanlines) applyScanlines(out);
-    if (+o.curvature) out = applyCurvature(out, +o.curvature);
-    if ((o.scale | 0) > 1) out = nearestScale(out, o.scale | 0);
-    if (artAlpha) {
-      for (y = 0; y < out.height; y++) for (x = 0; x < out.width; x++) {
-        out.data[(y * out.width + x) * 4 + 3] = artAlpha[Math.min(th - 1, Math.floor(y * th / out.height)) * tw + Math.min(tw - 1, Math.floor(x * tw / out.width))];
-      }
-    }
+    var out = finish(idx, tw, th, pal, artAlpha, o);
     var used = new Set();
     for (i = 0; i < idx.length; i++) used.add(idx[i]);
     return {
@@ -1330,6 +1337,7 @@
     fromPythonOptions: fromPythonOptions,
     resolvePalette: resolvePalette,
     render: render,
+    finish: finish,
     srgbToLab: srgbToLab,
     labToSrgb: labToSrgb,
     hexToRgb: hexToRgb,

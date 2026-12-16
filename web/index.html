@@ -50,12 +50,27 @@
         </div>
         <button id="compare" class="btn small" type="button" aria-pressed="false">Before / after</button>
         <button id="sheetBtn" class="btn small" type="button" aria-pressed="false">Contact sheet</button>
+        <button id="editBtn" class="btn small" type="button" aria-pressed="false" title="Touch up pixels by hand (E)">✎ Edit pixels</button>
         <button id="play" class="btn small" type="button" aria-pressed="false" hidden>▶ Play</button>
         <label class="split-label" id="splitLabel" hidden>
           <span class="visually-hidden">Split position</span>
           <input id="split" type="range" min="0" max="100" value="50" />
         </label>
         <span id="busy" class="busy" aria-hidden="true"></span>
+      </div>
+      <div class="editbar" id="editbar" role="toolbar" aria-label="Pixel editor" hidden>
+        <div class="seg" role="group" aria-label="Tool">
+          <button type="button" data-tool="pencil" aria-pressed="true" title="Pencil (B)">✎ Pencil</button>
+          <button type="button" data-tool="fill" aria-pressed="false" title="Fill (F)">▧ Fill</button>
+          <button type="button" data-tool="pick" aria-pressed="false" title="Pick a colour (I, or Alt-click)">◉ Pick</button>
+          <button type="button" data-tool="erase" aria-pressed="false" title="Erase to transparent (X)">⌫ Erase</button>
+        </div>
+        <span class="ink" id="inkSwatch" role="img" aria-label="Current colour"></span>
+        <div class="edit-palette" id="editPalette" aria-label="Palette — click to paint with a colour"></div>
+        <div class="edit-actions">
+          <button id="undoBtn" class="btn small" type="button" title="Undo (Ctrl/⌘ Z)" aria-label="Undo">↶</button>
+          <button id="redoBtn" class="btn small" type="button" title="Redo (Ctrl/⌘ Shift Z)" aria-label="Redo">↷</button>
+        </div>
       </div>
       <div class="sheet" id="sheet" hidden>
         <div class="sheet-head">
@@ -83,6 +98,7 @@
     </section>
 
     <aside class="rail" aria-label="Settings">
+      <p class="lock-note" id="lockNote" hidden>✎ Editing pixels — conversion settings are locked so your edits stay. Effects, upscale and exports still work. Exit the editor to change them.</p>
       <details open>
         <summary>Palette</summary>
         <div class="group">
@@ -174,6 +190,11 @@
           <button class="btn" type="button" data-export="json">JSON</button>
           <button class="btn" type="button" data-export="gpl">Palette .gpl</button>
           <button class="btn" type="button" data-export="hex">Palette .hex</button>
+          <p class="export-label">Retro files <small>— open in Aseprite, emulators and PICO-8</small></p>
+          <button class="btn" type="button" data-export="aseprite" title="Aseprite sprite: indexed palette and every animation frame">Aseprite</button>
+          <button class="btn" type="button" data-export="scr" title="ZX Spectrum SCREEN$ (256×192, 6912 bytes) — loads in any Spectrum emulator">ZX .scr</button>
+          <button class="btn" type="button" data-export="kla" title="C64 Koala Painter picture (160×200 multicolor)">C64 .kla</button>
+          <button class="btn" type="button" data-export="p8" title="PICO-8 cartridge (128×128) that shows your art">PICO-8 .p8</button>
           <button class="btn ghost" type="button" id="reset">Reset settings</button>
         </div>
       </details>
@@ -194,6 +215,9 @@
       <dt><kbd>P</kbd></dt><dd>Play / pause an animated GIF or WebP</dd>
       <dt><kbd>R</kbd></dt><dd>Random preset</dd>
       <dt><kbd>Ctrl/⌘ V</kbd></dt><dd>Paste an image</dd>
+      <dt><kbd>E</kbd></dt><dd>Pixel editor on / off</dd>
+      <dt><kbd>B</kbd> <kbd>F</kbd> <kbd>I</kbd> <kbd>X</kbd></dt><dd>Editor: pencil, fill, pick colour, erase (Alt-click picks)</dd>
+      <dt><kbd>Ctrl/⌘ Z</kbd></dt><dd>Editor: undo (add Shift to redo)</dd>
       <dt><kbd>?</kbd></dt><dd>This help</dd>
     </dl>
     <form method="dialog"><button class="btn primary" type="submit">Close</button></form>
@@ -203,6 +227,7 @@
   <script src="data.js"></script>
   <script src="engine.js"></script>
   <script src="gif.js"></script>
+  <script src="native.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

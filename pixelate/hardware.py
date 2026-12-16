@@ -687,5 +687,9 @@ def _apply_ham(img: np.ndarray, hw: HardwareMode, key: str, metric: str, bayer_s
         return (r, g, b)
 
     base_ids = np.array([[[lookup.get(_rgb(b), 0) for b in base_lv]]])
-    extra: Dict[str, object] = {"base_colors": nb, "modified_pixels": round(100.0 * modified / max(1, h * w), 1)}
+    extra: Dict[str, object] = {
+        "base_colors": nb,
+        "modified_pixels": round(100.0 * modified / max(1, h * w), 1),
+        "ham_base": [_rgb(b) for b in base_lv],  # border colour first; used by the IFF writer
+    }
     return HardwareResult(rgb.astype(np.uint8), idx, base_ids, (), hw, palette, extra)

@@ -21,6 +21,7 @@ from pixelate.core import (
     image_to_indexed,
     pixelate_image,
 )
+from pixelate.native import open_image
 from pixelate.palettes import RGB
 
 PathLike = Union[str, Path]
@@ -34,6 +35,9 @@ def is_animated(src: Union[PathLike, Image.Image]) -> bool:
         return getattr(src, "is_animated", False) and getattr(src, "n_frames", 1) > 1
 
     path = Path(src)
+    from pixelate.native import native_kind, read_native
+    if native_kind(path):
+        return native_kind(path) == "aseprite" and len(read_native(path)[0]) > 1
     with Image.open(path) as img:
         return bool(getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1)
 
@@ -58,6 +62,10 @@ def load_frames(src: Union[PathLike, Image.Image]) -> Tuple[FrameList, DurationL
     if isinstance(src, Image.Image):
         img = src
     else:
+        from pixelate.native import native_kind, read_native
+        if native_kind(src):
+            native_frames, native_durations = read_native(src)
+            return [_working_frame(f) for f in native_frames], native_durations
         img = Image.open(src)
         close_after = True
 
@@ -152,7 +160,7 @@ def pixelate_animation(
 
     if isinstance(src, (list, tuple)):  # a frame sequence (paths or images)
         source_frames = [
-            _working_frame(ImageOps.exif_transpose(Image.open(p)) if isinstance(p, (str, Path)) else p)
+            _working_frame(ImageOps.exif_transpose(open_image(p)) if isinstance(p, (str, Path)) else p)
             for p in src
         ]
         durations = [int(frame_duration)] * len(source_frames)
@@ -252,6 +260,10 @@ def save_animation(
         raise ValueError("No frames to save")
 
     p = Path(path)
+    from pixelate.native import native_kind
+    if native_kind(p):
+        from pixelate.core import save_native_frames
+        return save_native_frames(frames, p, palette=palette, durations=durations)
     p.parent.mkdir(parents=True, exist_ok=True)
 
     working = collect_working_colors(frames)

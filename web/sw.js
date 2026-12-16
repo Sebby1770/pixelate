@@ -1,7 +1,7 @@
 /* PIXELATE Studio service worker — offline app shell (stale-while-revalidate). */
-const CACHE = "pixelate-studio-3.3.0-1";
+const CACHE = "pixelate-studio-3.4.0-1";
 const SHELL = [
-  "./", "index.html", "studio.css", "app.js", "engine.js", "worker.js", "data.js", "gif.js",
+  "./", "index.html", "studio.css", "app.js", "engine.js", "worker.js", "data.js", "gif.js", "native.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png",
 ];
 

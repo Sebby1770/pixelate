@@ -799,7 +799,8 @@ def pixelate_image(
     # --- Load -----------------------------------------------------------
     img: Image.Image
     if isinstance(src, (str, Path)):
-        img = Image.open(src)
+        from pixelate.native import open_image
+        img = open_image(src)
     else:
         img = src
     img = ImageOps.exif_transpose(img)
@@ -1026,6 +1027,9 @@ def save_image(
     p = Path(path)
     suffix = p.suffix.lower()
     from pixelate.export import EXPORT_SUFFIXES, export_indexed
+    from pixelate.native import NATIVE_SUFFIXES
+    if suffix in NATIVE_SUFFIXES:
+        return save_native_frames([img], p, palette=palette)
     if suffix in EXPORT_SUFFIXES:
         pal = palette if palette is not None else img.info.get(PALETTE_INFO_KEY)
         idx = img.info.get(INDICES_INFO_KEY)
@@ -1067,8 +1071,70 @@ def save_image(
     return p
 
 
+def _logical_frame(img: Image.Image, pal: Sequence[RGB]) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """The logical index map of a result (or any image) and its transparency mask."""
+    idx = img.info.get(INDICES_INFO_KEY)
+    if idx is None:
+        flat = img.convert("RGB")
+        idx = np.asarray(image_to_indexed(flat, pal)).astype(np.int64)
+    idx = np.asarray(idx, dtype=np.int64)
+    transparent = None
+    if img.mode in ("RGBA", "LA", "PA"):
+        a = img.convert("RGBA").getchannel("A").resize((idx.shape[1], idx.shape[0]), Image.Resampling.NEAREST)
+        mask = np.asarray(a) < 128
+        transparent = mask if mask.any() else None
+    return idx, transparent
+
+
+def save_native_frames(
+    frames: Sequence[Image.Image],
+    path: Union[str, Path],
+    *,
+    palette: Optional[Sequence[RGB]] = None,
+    durations: Optional[Sequence[int]] = None,
+) -> Path:
+    """
+    Save results in a native retro format (``.aseprite``, ``.scr``, ``.kla``,
+    ``.p8``, ``.iff``) from their logical index maps — see :mod:`pixelate.native`.
+    Single-image formats take the first frame.
+    """
+    from pixelate.native import save_native
+
+    if not frames:
+        raise ValueError("No frames to save")
+    pal = palette if palette is not None else frames[0].info.get(PALETTE_INFO_KEY)
+    if pal is None:
+        pal = collect_working_colors(frames)
+    pal_t: List[RGB] = [(int(c[0]), int(c[1]), int(c[2])) for c in pal]
+    maps, masks = [], []
+    for f in frames:
+        fpal = f.info.get(PALETTE_INFO_KEY)
+        idx, mask = _logical_frame(f, pal_t)
+        if fpal is not None and [(int(c[0]), int(c[1]), int(c[2])) for c in fpal] != pal_t:
+            # per-frame palettes: re-index onto the shared one by colour
+            lookup = {c: i for i, c in enumerate(pal_t)}
+            fpal_t: List[RGB] = [(int(c[0]), int(c[1]), int(c[2])) for c in fpal]
+            missing = [c for c in fpal_t if c not in lookup]
+            for c in missing:
+                lookup[c] = len(pal_t)
+                pal_t.append(c)
+            idx = np.asarray([lookup[c] for c in fpal_t], dtype=np.int64)[idx]
+        maps.append(idx)
+        masks.append(mask)
+    hw = frames[0].info.get(HARDWARE_INFO_KEY) or {}
+    ham_base = hw.get("ham_base") if isinstance(hw, dict) else None
+    return save_native(
+        path, maps, pal_t, durations=durations,
+        transparent=masks if any(m is not None for m in masks) else None,
+        ham_base=ham_base,
+    )
+
+
 def get_image_size(src: Union[str, Path]) -> Tuple[int, int]:
     """Return the (width, height) of an image without fully loading it."""
+    from pixelate.native import native_kind, open_image
+    if native_kind(src):
+        return open_image(src).size
     with Image.open(src) as img:
         return img.size
 
@@ -1076,6 +1142,7 @@ def get_image_size(src: Union[str, Path]) -> Tuple[int, int]:
 # Common image extensions for batch / sheet discovery
 IMAGE_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+    ".aseprite", ".ase", ".scr", ".kla", ".p8", ".iff", ".lbm",
 }
 
 

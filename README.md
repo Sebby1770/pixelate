@@ -7,7 +7,7 @@
 ██╔═══╝ ██║ ██╔██╗ ██╔══╝  ██║     ██╔══██║   ██║   ██╔══╝
 ██║     ██║██╔╝ ██╗███████╗███████╗██║  ██║   ██║   ███████╗
 ╚═╝     ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝
-        retro pixel art from any image  ·  v3.3.0
+        retro pixel art from any image  ·  v3.4.0
 ```
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9--3.14-blue.svg)](https://www.python.org/downloads/)
@@ -46,6 +46,27 @@
 ![dither compare](assets/compare_dithers.png)
 
 ---
+
+## What's new in 3.4
+
+- **Native retro files, in and out** — `-o` now writes formats that real machines, emulators and editors open directly, and every one of them also works as a source:
+  - **`.aseprite`** — indexed Aseprite sprite with the palette, transparency and **every animation frame with its timing** (`pixelate convert walk.gif -o walk.aseprite`).
+  - **`.scr`** — a real 6912-byte **ZX Spectrum SCREEN$** (bitmap + attributes). Load it in any Spectrum emulator.
+  - **`.kla`** — **C64 Koala Painter** multicolor picture (160×200, shared background chosen so the most cells fit).
+  - **`.p8`** — a **PICO-8 cartridge** that shows your art, using PICO-8's 16 secret colours through the screen palette when the image needs them.
+  - **`.iff`** — **Amiga IFF ILBM** (DeluxePaint), including real **HAM6** for `--hardware amiga-ham`; the reader also handles EHB, HAM8, PBM and mask planes.
+- Art made with the matching hardware mode (`--hardware zx`, `c64-multi`, `amiga-ham`, `--palette pico8`) round-trips **pixel-for-pixel**; any other image is fitted to the machine's rules on the way out. Fixed-screen formats auto-fit the screen unless you type `--pixel-size`.
+- **Studio: pixel editor** (`E`) — touch up the result by hand with a palette-locked pencil, flood fill, colour picker (`I` / Alt-click) and eraser, with undo / redo. Edits live on the index map, so PNG, GIF, SVG, JSON and the retro exports all carry them; C64 double-wide pixels paint in pairs, and the status bar warns when an edit breaks the machine's cell colour limit.
+- **Studio: retro exports** — Aseprite (animations too), ZX `.scr`, C64 `.kla` and PICO-8 `.p8` straight from the browser, byte-identical to the CLI.
+
+```bash
+pixelate convert photo.jpg --hardware zx -o screen.scr          # load in a Spectrum emulator
+pixelate convert photo.jpg --hardware c64-multi -o picture.kla  # Koala Painter
+pixelate convert photo.jpg --preset pico8-postcard -o art.p8    # then: load art.p8 in PICO-8
+pixelate convert photo.jpg --hardware amiga-ham -o ham.iff      # real HAM6 ILBM
+pixelate convert walk.gif --palette pico8 -o walk.aseprite      # every frame + timing
+pixelate convert screen.scr --palette gameboy -o gb.png         # native files are sources too
+```
 
 ## What's new in 3.3
 
@@ -265,6 +286,7 @@ pixelate convert IMAGE [OPTIONS]
       --crt  --phosphor  --scanlines  --chromatic N  --color-bleed F  --curvature F
       --report          color usage table (+ clash summary in hardware modes)
   -o, --output          .png .gif .webp .svg .json .h .c  (JPEG becomes PNG)
+                        .aseprite .scr .kla .p8 .iff  (native retro formats)
 
 pixelate compare IMAGE --palettes a,b,hw:zx,...   [--cols N] [--no-label]
 pixelate batch DIR -o OUT [convert options] [-r] [--jobs N]
@@ -334,6 +356,7 @@ pixelate/
 │   ├── hardware.py     # attribute-clash modes (ZX, C64, MSX, NES)
 │   ├── presets.py      # named recipes + JSON presets
 │   ├── export.py       # SVG / JSON / C header / swatch sheets
+│   ├── native.py       # Aseprite / ZX .scr / C64 Koala / PICO-8 .p8 / Amiga IFF (HAM6)
 │   ├── upscale.py      # Scale2x / Scale3x
 │   ├── effects.py      # CRT, phosphor, scanlines, curvature, bleed, outline, grid, cleanup
 │   ├── colorspace.py   # sRGB ↔ Lab, CIEDE2000

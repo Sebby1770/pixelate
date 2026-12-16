@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.4.0] — 2026-12-16
+
+### Added
+
+- **Native retro formats** (`pixelate/native.py`) — writers and readers for Aseprite (`.aseprite` / `.ase`: indexed, every frame with its duration, transparency through a spare palette entry, a Background layer for full 256-colour palettes; the reader also composites RGBA / grayscale sprites, linked cels and visible layers), ZX Spectrum SCREEN$ (`.scr`, 6912 bytes; best ink + paper pair from one BRIGHT bank per 8×8 cell), C64 Koala Painter (`.kla`, 10003 bytes; background chosen to minimise cells needing more than three colours), PICO-8 cartridges (`.p8`; secret colours 128–143 through `pal(slot, c, 1)`) and Amiga IFF ILBM (`.iff`; 1–8 bitplanes, ByteRun1, HAM6 via CAMG; reader adds EHB, HAM8, PBM and mask planes). Partial cells are edge-padded and the art is centred on the machine's cell grid, so hardware-mode art round-trips exactly.
+- Native files work as sources everywhere (`open_image()`, `load_frames()`, batch / sheet discovery); `.aseprite` animations in and out. `save_image()` / `save_animation()` / `save_native_frames()` dispatch by suffix. HAM results expose `ham_base` in the hardware report.
+- CLI: `.scr` / `.kla` / `.p8` outputs fit the machine's screen automatically unless `--pixel-size` is typed (`fit_long_side()`).
+- **Studio pixel editor** (`E`): pencil with line interpolation, flood fill, colour pick (`I` / Alt-click), erase to transparent, undo / redo (Ctrl/⌘ Z, Shift to redo); palette-locked edits on the logical index map; conversion settings lock while editing; double-wide C64 pixels paint in pairs; live check of hardware cell colour limits. The engine's post-processing is now `finish()`, re-run after each edit.
+- **Studio retro exports** — `web/native.js` ports the `.scr` / `.kla` / `.p8` writers byte-for-byte (node tests against `tools/build_native_fixtures.py` fixtures) and writes Aseprite with `CompressionStream` (stored-block fallback); animated sources export every frame.
+
 ## [3.3.0] — 2026-12-07
 
 ### Added
